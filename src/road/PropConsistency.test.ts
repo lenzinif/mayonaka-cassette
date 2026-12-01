@@ -164,7 +164,7 @@ describe('Prop Consistency Audit Suite (audit:props)', () => {
     expect(rules.has('bridge-tower-edge')).toBe(true);
   });
 
-  it('smoke-renders all 23 PropKinds cleanly across distances and fog levels with finite geometry', () => {
+  it('smoke-renders all 22 PropKinds cleanly across distances and fog levels with finite geometry', () => {
     const badCalls: string[] = [];
     const noop = () => {};
     const checkFinite = (label: string, vals: number[]) => {

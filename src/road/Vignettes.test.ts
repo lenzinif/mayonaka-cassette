@@ -65,7 +65,7 @@ const mockBeatMap: BeatMap = {
 
 describe('Composite Vignettes (Vignettes.ts)', () => {
   const vignetteIds: readonly VignetteId[] = [
-    'jihanki-corner',
+    'rest-corner',
     'bus-stop',
     'parking-area',
     'shrine-gate',
@@ -85,7 +85,7 @@ describe('Composite Vignettes (Vignettes.ts)', () => {
     const segsA = createMockSegments(30);
     const segsB = createMockSegments(30);
 
-    const prefab = VIGNETTE_PREFABS['jihanki-corner'];
+    const prefab = VIGNETTE_PREFABS['rest-corner'];
     placeVignette(segsA, 10, 'right', prefab.baseOffset, prefab, new SeededRandom('fixed-seed'));
     placeVignette(segsB, 10, 'right', prefab.baseOffset, prefab, new SeededRandom('fixed-seed'));
 
@@ -116,9 +116,9 @@ describe('Composite Vignettes (Vignettes.ts)', () => {
     }
   });
 
-  it('restores jihanki inside jihanki-corner and keeps all prefab members cleanly spaced without collisions', () => {
-    const jihankiCorner = VIGNETTE_PREFABS['jihanki-corner'];
-    expect(jihankiCorner.members.some((m) => m.kind === 'jihanki')).toBe(true);
+  it('keeps all prefab members cleanly spaced without collisions or jihanki', () => {
+    const restCorner = VIGNETTE_PREFABS['rest-corner'];
+    expect(restCorner.members.some((m) => m.kind === 'kiosk')).toBe(true);
 
     for (const id of vignetteIds) {
       const prefab = VIGNETTE_PREFABS[id];
@@ -146,7 +146,7 @@ describe('Composite Vignettes (Vignettes.ts)', () => {
     segs[12]!.sprites.push({ kind: 'pylon', offset: 4.5, variant: 0 });
     segs[11]!.sprites.push({ kind: 'chevron', offset: 1.3, variant: 0 });
 
-    const prefab = VIGNETTE_PREFABS['jihanki-corner'];
+    const prefab = VIGNETTE_PREFABS['rest-corner'];
     placeVignette(segs, 10, 'right', prefab.baseOffset, prefab, new SeededRandom('clean-test'));
 
     // Check segment 10: right-side shrub removed, opposite-side shrub preserved
@@ -252,9 +252,8 @@ describe('Composite Vignettes (Vignettes.ts)', () => {
       expect(vignettePropCount1).toBe(vignettePropCount2);
     });
 
-    it('spawns jihanki in urbano/semiurbano zones and never in costiero or non-standard structures', () => {
+    it('spawns rest-corner props in urbano/semiurbano zones and never in costiero or non-standard structures', () => {
       const seeds = ['test-seed-a', 'test-seed-b', 'test-seed-c', 'wangan-seed-99'];
-      let sawJihankiAcrossSeeds = false;
       let sawVignettePropsAcrossSeeds = false;
 
       for (const seed of seeds) {
@@ -267,8 +266,7 @@ describe('Composite Vignettes (Vignettes.ts)', () => {
             (c) => barIdx >= c.startBar && barIdx < c.startBar + c.bars,
           );
           for (const sp of seg.sprites) {
-            if (sp.kind === 'jihanki') {
-              sawJihankiAcrossSeeds = true;
+            if (sp.kind === 'phonebooth' || sp.kind === 'kiosk') {
               expect(seg.env).toBe('standard');
               expect(owner?.archetype).not.toBe('costiero');
             }
@@ -286,7 +284,6 @@ describe('Composite Vignettes (Vignettes.ts)', () => {
         }
       }
 
-      expect(sawJihankiAcrossSeeds).toBe(true);
       expect(sawVignettePropsAcrossSeeds).toBe(true);
     });
 
@@ -307,7 +304,6 @@ describe('Composite Vignettes (Vignettes.ts)', () => {
               expect(sp.kind).not.toBe('canopy');
               expect(sp.kind).not.toBe('torii');
               expect(sp.kind).not.toBe('toro');
-              expect(sp.kind).not.toBe('jihanki');
             }
           }
         }

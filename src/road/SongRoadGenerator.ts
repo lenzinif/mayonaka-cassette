@@ -42,6 +42,7 @@ import {
 } from './RoadSegment';
 import { populatePowerLines } from './SceneryCorridors';
 import { CURVE, HILL } from './TrackBuilder';
+import { maxSameSignCurveBars } from './SongBlueprint';
 import { placeVignette, VIGNETTE_PREFABS } from './Vignettes';
 
 export interface CanonicalSegmentData {
@@ -210,7 +211,7 @@ export function computeTrackDna(beatMap: BeatMap): TrackDna {
  * 1. Track DNA & Blueprint (`computeTrackDna`)
  * 2. Pure Geometry Compiler (`${seed}:geometry`) — identical curves/elevations regardless of `stageId`
  * 3. Zone & Structure Planner (`${seed}:scenery:${stageId}`) — macro-region acts, elevated, tunnels
- * 4. Scenery & Landmark Dresser — archetype Band A/B/C/D props, jihanki, powerlines, vignettes
+ * 4. Scenery & Landmark Dresser — archetype Band A/B/C/D props, powerlines, vignettes
  */
 export function generateSongRoad(beatMap: BeatMap, options: SongRoadOptions = {}): SongTrack {
   const seed = options.seed ?? beatMap.contentHash;
@@ -332,7 +333,11 @@ export function generateSongRoad(beatMap: BeatMap, options: SongRoadOptions = {}
 
     while (barCursor < secEndBar) {
       const remainingBars = secEndBar - barCursor;
-      const chunkBars: 4 | 8 = remainingBars >= 8 ? (geoRng.bool(0.55) ? 8 : 4) : 4;
+      const isOpeningChunk = barCursor === 0;
+      const forceShortOpener =
+        isOpeningChunk && sec.role !== 'intro' && segmentsPerBar >= 116 && catalog.length > 1;
+      const chunkBars: 4 | 8 =
+        !forceShortOpener && remainingBars >= 8 ? (geoRng.bool(0.55) ? 8 : 4) : 4;
       const actualBars = Math.min(remainingBars, chunkBars);
       const isFinalChunkOfSection = barCursor + actualBars >= secEndBar;
       const chunkIsMuffled = isRangeMuffled(barCursor, barCursor + actualBars);
@@ -364,6 +369,8 @@ export function generateSongRoad(beatMap: BeatMap, options: SongRoadOptions = {}
         chunkIsMuffled,
         isPreDropSection,
         phraseIndex,
+        isOpeningChunk,
+        segmentsPerBar,
       );
       recentChunkIds.push(chunk.id);
       if (recentChunkIds.length > 3) {
@@ -1262,12 +1269,30 @@ function selectChunk(
   chunkIsMuffled: boolean,
   isPreDropSection: boolean,
   phraseIndex = 0,
+  isOpeningChunk = false,
+  segmentsPerBar = 100,
 ): RoadChunk {
   const rolePool = getChunksForRole(role, catalog);
   const pool = rolePool.length > 0 ? rolePool : catalog;
 
   const sizeMatches = pool.filter((c) => c.bars === preferredBars);
   let candidates = sizeMatches.length > 0 ? sizeMatches : pool;
+
+  if (isOpeningChunk) {
+    const openerSafe = candidates.filter(
+      (c) => c.role !== 'drop' && maxSameSignCurveBars(c) <= 3,
+    );
+    if (openerSafe.length > 0) {
+      candidates = openerSafe;
+    }
+  }
+
+  const horizonSafe = candidates.filter(
+    (c) => maxSameSignCurveBars(c) * segmentsPerBar <= 680,
+  );
+  if (horizonSafe.length > 0) {
+    candidates = horizonSafe;
+  }
 
   if (chunkIsMuffled) {
     const tunnelSized = candidates.filter((c) => c.allowedStructures.includes('tunnel'));
@@ -1377,7 +1402,7 @@ const BRIDGE_RULES: readonly ArchetypePropRule[] = [
 const VIADUCT_RULES: readonly ArchetypePropRule[] = [
   { kind: 'lamp', placement: 'both', everyBeats: 2, band: 'A', offset: 1.18, rhythmic: true },
   { kind: 'gantry', placement: 'both', everyBeats: 16, band: 'A', offset: 0, rhythmic: true },
-  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'A', offset: 1.32, rhythmic: true },
+  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'B', offset: 1.98, rhythmic: true },
   { kind: 'building', placement: 'both', everyBeats: 4, band: 'D', offset: 8.2, jitter: { lateral: 1.4, beats: 0.8 }, rhythmic: false, scaleJitter: 0.25 },
 ];
 
@@ -1875,6 +1900,9 @@ function clearTunnelAndPortalProps(segments: RoadSegment[]): void {
   }
 }
 
+export const MIN_CHEVRON_SPACING_HARD_SEGS = 8;
+export const MIN_CHEVRON_SPACING_MED_SEGS = 12;
+
 /**
  * Geometry-driven Japanese-style curve signage & directional delineators (矢羽根).
  */
@@ -1952,7 +1980,8 @@ function populateChunkChevrons(
     }
 
     const isHard = lobePeak >= hardThreshold;
-    const stepSegs = Math.max(4, Math.round(segmentsPerBeat * (isHard ? 0.5 : 1.0)));
+    const minSpacing = isHard ? MIN_CHEVRON_SPACING_HARD_SEGS : MIN_CHEVRON_SPACING_MED_SEGS;
+    const stepSegs = Math.max(minSpacing, Math.round(segmentsPerBeat * (isHard ? 0.75 : 1.25)));
     const dir = isRight ? 0 : 1;
     let seqIndex = 0;
 

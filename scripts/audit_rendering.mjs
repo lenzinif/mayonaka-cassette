@@ -183,7 +183,7 @@ async function runPropDistanceSweep(cdp, baseUrl) {
     }
 
     const kinds = registryMod?.ALL_PROP_KINDS ?? [
-      'palm','street-tree','pine','lamp','billboard','building','jihanki','phonebooth',
+      'palm','street-tree','pine','lamp','billboard','building','phonebooth',
       'gantry','vms','chevron','pylon','shrub','sign','overpass','suspension-tower',
       'kiosk','bench','bus-stop','canopy','torii','toro'
     ];

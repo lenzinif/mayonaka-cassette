@@ -35,7 +35,11 @@ import {
   type BlueprintVignettePlacement,
   type SongBlueprint,
 } from './SongBlueprint';
-import type { SyncAnchorKind } from './SongRoadGenerator';
+import {
+  MIN_CHEVRON_SPACING_HARD_SEGS,
+  MIN_CHEVRON_SPACING_MED_SEGS,
+  type SyncAnchorKind,
+} from './SongRoadGenerator';
 import { isConflictingVignetteProp, VIGNETTE_PREFABS } from './Vignettes';
 
 export const STREAMING_RING_SIZE = 1024;
@@ -106,7 +110,7 @@ const BRIDGE_STREAM_RULES: readonly ArchetypePropRule[] = [
 const VIADUCT_STREAM_RULES: readonly ArchetypePropRule[] = [
   { kind: 'lamp', placement: 'both', everyBeats: 2, band: 'A', offset: 1.18, rhythmic: true },
   { kind: 'gantry', placement: 'both', everyBeats: 16, band: 'A', offset: 0, rhythmic: true },
-  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'A', offset: 1.32, rhythmic: true },
+  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'B', offset: 1.98, rhythmic: true },
   { kind: 'building', placement: 'both', everyBeats: 4, band: 'D', offset: 8.2, jitter: { lateral: 1.4, beats: 0.8 }, rhythmic: false, scaleJitter: 0.25 },
 ];
 
@@ -176,6 +180,7 @@ export class HorizonAssembler {
   private nextAnchorCursor = 0;
   private lastEmittedTunnelLightSlot = -1;
   private lastEmittedChevronBeat = -1;
+  private lastEmittedChevronAbsSeg = -999;
   private chevronSeqIndex = 0;
   private lastZoneTransitionIdx = 0;
   private lastVignetteChunkChecked = -1;
@@ -344,6 +349,7 @@ export class HorizonAssembler {
     this.spritePoolCursor = 0;
     this.lastEmittedTunnelLightSlot = -1;
     this.lastEmittedChevronBeat = -1;
+    this.lastEmittedChevronAbsSeg = -999;
     this.chevronSeqIndex = 0;
     this.lastVignetteChunkChecked = -1;
     this.lastVignetteIdxEmitted = -1;
@@ -522,6 +528,7 @@ export class HorizonAssembler {
         pc.targetAbsSeg -= shiftSegs;
         if (pc.targetAbsSeg < 0) pc.active = false;
       }
+      this.lastEmittedChevronAbsSeg = Math.max(-999, this.lastEmittedChevronAbsSeg - shiftSegs);
     }
 
     this.stageChainEpoch++;
@@ -730,6 +737,7 @@ export class HorizonAssembler {
       pc.targetAbsSeg -= shiftSegs;
       if (pc.targetAbsSeg < 0) pc.active = false;
     }
+    this.lastEmittedChevronAbsSeg = Math.max(-999, this.lastEmittedChevronAbsSeg - shiftSegs);
 
     return shiftZ;
   }
@@ -840,6 +848,7 @@ export class HorizonAssembler {
   private resetStageEmissionCursors(): void {
     this.lastEmittedTunnelLightSlot = -1;
     this.lastEmittedChevronBeat = -1;
+    this.lastEmittedChevronAbsSeg = -999;
     this.chevronSeqIndex = 0;
     this.lastVignetteChunkChecked = -1;
     this.lastVignetteIdxEmitted = -1;
@@ -1743,11 +1752,15 @@ export class HorizonAssembler {
       this.chevronSeqIndex = 0;
       return;
     }
-    const step = absC >= 4.8 ? 0.5 : 1.0;
+    const isHard = absC >= 4.8;
+    const step = isHard ? 0.75 : 1.25;
+    const minSegGap = isHard ? MIN_CHEVRON_SPACING_HARD_SEGS : MIN_CHEVRON_SPACING_MED_SEGS;
+    if (absSeg - this.lastEmittedChevronAbsSeg < minSegGap) return;
     const prevSlot = Math.floor(prevBeat / step);
     const nextSlot = Math.floor(nextBeat / step);
     if (nextSlot <= prevSlot || nextSlot === this.lastEmittedChevronBeat) return;
     this.lastEmittedChevronBeat = nextSlot;
+    this.lastEmittedChevronAbsSeg = absSeg;
 
     const isRight = seg.curve > 0;
     const outsideOffset = isRight ? -baseOffset : baseOffset;

@@ -260,7 +260,6 @@ export class AssetPreloader {
         'pine',
         'lamp',
         'chevron',
-        'jihanki',
         'phonebooth',
         'pylon',
         'shrub',

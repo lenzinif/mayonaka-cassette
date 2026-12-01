@@ -63,7 +63,7 @@ export interface ArchetypePropRule {
   readonly roles?: readonly SectionRole[];
   /** Optional minimum bar energy required to emit this prop. */
   readonly minEnergy?: number;
-  /** Maximum curve magnitude allowed (keeps roadside fixtures like jihanki on readable stretches). */
+  /** Maximum curve magnitude allowed (keeps roadside fixtures on readable stretches). */
   readonly maxAbsCurve?: number;
 }
 
@@ -130,13 +130,12 @@ export const ENVIRONMENT_ARCHETYPES: Readonly<Record<EnvironmentArchetypeId, Env
     bandARules: [
       { kind: 'lamp', placement: 'both', everyBeats: 'cadence', band: 'A', offset: 1.22, rhythmic: true },
       { kind: 'gantry', placement: 'both', everyBeats: 16, band: 'A', offset: 0, rhythmic: true },
-      { kind: 'vms', placement: 'right', everyBeats: 16, band: 'A', offset: 1.38, rhythmic: true, roles: ['build', 'groove', 'drop'] },
+      { kind: 'vms', placement: 'right', everyBeats: 16, band: 'B', offset: 1.98, rhythmic: true, roles: ['build', 'groove', 'drop'] },
       { kind: 'overpass', placement: 'both', everyBeats: 24, band: 'A', offset: 0, rhythmic: true, roles: ['groove', 'drop', 'breakdown'] },
     ],
     bandBRules: [
       { kind: 'billboard', placement: 'outside-curve', everyBeats: 4, band: 'B', offset: 2.15, jitter: { lateral: 0.2, beats: 0.4 }, rhythmic: false },
       { kind: 'street-tree', placement: 'both', everyBeats: 8, band: 'B', offset: 2.65, jitter: { lateral: 0.45, beats: 0.5 }, rhythmic: false, scaleJitter: 0.2 },
-      { kind: 'jihanki', placement: 'alternating', everyBeats: 12, band: 'B', offset: 2.1, jitter: { lateral: 0.15, beats: 0.6 }, rhythmic: false, scaleJitter: 0.08, maxAbsCurve: 2.5 },
     ],
     bandCRules: [
       { kind: 'building', placement: 'both', everyBeats: 4, band: 'C', offset: 4.0, jitter: { lateral: 0.55, beats: 0.6 }, rhythmic: false, scaleJitter: 0.22 },
@@ -145,7 +144,7 @@ export const ENVIRONMENT_ARCHETYPES: Readonly<Record<EnvironmentArchetypeId, Env
       { kind: 'building', placement: 'both', everyBeats: 4, band: 'D', offset: 7.8, jitter: { lateral: 1.4, beats: 0.8 }, rhythmic: false, scaleJitter: 0.28 },
     ],
     allowedVignettes: [
-      { prefab: 'jihanki-corner', chance: 0.72, side: 'outside-curve' },
+      { prefab: 'rest-corner', chance: 0.72, side: 'outside-curve' },
       { prefab: 'bus-stop', chance: 0.58, side: 'any' },
     ],
     allowPowerLines: false,
@@ -165,7 +164,6 @@ export const ENVIRONMENT_ARCHETYPES: Readonly<Record<EnvironmentArchetypeId, Env
       { kind: 'billboard', placement: 'alternating', everyBeats: 8, band: 'B', offset: 2.25, jitter: { lateral: 0.25, beats: 0.5 }, rhythmic: false },
       { kind: 'shrub', placement: 'both', everyBeats: 4, band: 'B', offset: 2.3, cluster: { min: 2, max: 3, spreadBeats: 1.0, spreadLateral: 0.9 }, rhythmic: false, scaleJitter: 0.28 },
       { kind: 'street-tree', placement: 'both', everyBeats: 4, band: 'B', offset: 2.75, jitter: { lateral: 0.6, beats: 0.4 }, rhythmic: false, scaleJitter: 0.25 },
-      { kind: 'jihanki', placement: 'right', everyBeats: 16, band: 'B', offset: 2.15, jitter: { lateral: 0.15, beats: 0.7 }, rhythmic: false, scaleJitter: 0.08, maxAbsCurve: 2.5 },
     ],
     bandCRules: [
       { kind: 'building', placement: 'both', everyBeats: 8, band: 'C', offset: 4.5, jitter: { lateral: 0.7, beats: 0.8 }, rhythmic: false, scaleJitter: 0.22 },
@@ -175,7 +173,7 @@ export const ENVIRONMENT_ARCHETYPES: Readonly<Record<EnvironmentArchetypeId, Env
       { kind: 'building', placement: 'both', everyBeats: 8, band: 'D', offset: 9.0, jitter: { lateral: 1.8, beats: 1.0 }, rhythmic: false, scaleJitter: 0.25 },
     ],
     allowedVignettes: [
-      { prefab: 'jihanki-corner', chance: 0.58, side: 'outside-curve' },
+      { prefab: 'rest-corner', chance: 0.58, side: 'outside-curve' },
       { prefab: 'bus-stop', chance: 0.55, side: 'any' },
       { prefab: 'parking-area', chance: 0.55, side: 'outside-curve' },
     ],

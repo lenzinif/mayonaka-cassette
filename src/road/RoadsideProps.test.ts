@@ -74,7 +74,6 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
     'lamp',
     'billboard',
     'building',
-    'jihanki',
     'phonebooth',
     'gantry',
     'vms',
@@ -133,13 +132,6 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
     drawProp(mock.ctx, 'building', 180, 260, 0.02, -1, 0, 0);
     // Large building facade generates multiple facade, window, sign, and storefront rects
     expect(mock.rectCalls).toBeGreaterThan(15);
-  });
-
-  it('renders Japanese vending machines (jihanki) with 3 tiers of illuminated cans', () => {
-    const mock = createMockCanvas();
-    drawProp(mock.ctx, 'jihanki', 240, 240, 0.025, 1, 0, 0);
-    // Display casing + 3 rows of cans (cold blue, hot red, melon soda green)
-    expect(mock.rectCalls).toBeGreaterThan(10);
   });
 
   it('renders overhead Shuto highway gantries spanning the roadway', () => {

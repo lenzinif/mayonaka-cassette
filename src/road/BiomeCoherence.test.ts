@@ -171,7 +171,7 @@ describe('Fase 5 & Phase B — Biome Coherence, Environmental Archetypes & Stage
       }
     });
 
-    it('dresses akiba_night with viaducts (zero water bridges) and spawns jihanki strictly in urban/semiurban zones', () => {
+    it('dresses akiba_night with viaducts (zero water bridges) and keeps urban bus-stops out of costiero', () => {
       const akibaRoad = generateSongRoad(DEFAULT_SYNTH_BEATMAP, { stageId: 'akiba_night' });
       expect(akibaRoad.segments.some((s) => s.env === 'bridge')).toBe(false);
       expect(akibaRoad.segments.some((s) => s.env === 'viaduct')).toBe(true);
@@ -188,23 +188,23 @@ describe('Fase 5 & Phase B — Biome Coherence, Environmental Archetypes & Stage
       );
       expect(mock.fills).not.toContain(PALETTE_AKIBA_NIGHT.water![0]);
 
-      // Verify jihanki appears only in urbano / semiurbano_industriale standard chunks, never in costiero
-      let totalJihankiInUrban = 0;
+      // Verify bus-stop appears only in urbano / semiurbano_industriale standard chunks, never in costiero
+      let totalBusStopInUrban = 0;
       for (const stageId of ['night', 'og_future_funk', 'akiba_night'] as const) {
         const road = generateSongRoad(DEFAULT_SYNTH_BEATMAP, { stageId });
         for (const chunk of road.chunks) {
           for (let s = chunk.startSegment; s < chunk.startSegment + chunk.segmentCount; s++) {
             const seg = road.segments[s]!;
-            const hasJihanki = seg.sprites.some((sp) => sp.kind === 'jihanki');
-            if (hasJihanki) {
+            const hasBusStop = seg.sprites.some((sp) => sp.kind === 'bus-stop');
+            if (hasBusStop) {
               expect(seg.env).toBe('standard');
               expect(chunk.archetype).not.toBe('costiero');
-              totalJihankiInUrban++;
+              totalBusStopInUrban++;
             }
           }
         }
       }
-      expect(totalJihankiInUrban).toBeGreaterThan(0);
+      expect(totalBusStopInUrban).toBeGreaterThan(0);
     });
 
     it('places zone transitions strictly on musical section boundaries with coherent multi-bar acts', () => {
