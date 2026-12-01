@@ -29,7 +29,6 @@ export type PropKind =
   | 'lamp'
   | 'billboard'
   | 'building'
-  | 'jihanki'
   | 'phonebooth'
   | 'gantry'
   | 'vms'

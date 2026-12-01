@@ -35,7 +35,11 @@ import {
   type BlueprintVignettePlacement,
   type SongBlueprint,
 } from './SongBlueprint';
-import type { SyncAnchorKind } from './SongRoadGenerator';
+import {
+  MIN_CHEVRON_SPACING_HARD_SEGS,
+  MIN_CHEVRON_SPACING_MED_SEGS,
+  type SyncAnchorKind,
+} from './SongRoadGenerator';
 import { isConflictingVignetteProp, VIGNETTE_PREFABS } from './Vignettes';
 
 export const STREAMING_RING_SIZE = 1024;
@@ -176,6 +180,7 @@ export class HorizonAssembler {
   private nextAnchorCursor = 0;
   private lastEmittedTunnelLightSlot = -1;
   private lastEmittedChevronBeat = -1;
+  private lastEmittedChevronAbsSeg = -999;
   private chevronSeqIndex = 0;
   private lastZoneTransitionIdx = 0;
   private lastVignetteChunkChecked = -1;
@@ -344,6 +349,7 @@ export class HorizonAssembler {
     this.spritePoolCursor = 0;
     this.lastEmittedTunnelLightSlot = -1;
     this.lastEmittedChevronBeat = -1;
+    this.lastEmittedChevronAbsSeg = -999;
     this.chevronSeqIndex = 0;
     this.lastVignetteChunkChecked = -1;
     this.lastVignetteIdxEmitted = -1;
@@ -840,6 +846,7 @@ export class HorizonAssembler {
   private resetStageEmissionCursors(): void {
     this.lastEmittedTunnelLightSlot = -1;
     this.lastEmittedChevronBeat = -1;
+    this.lastEmittedChevronAbsSeg = -999;
     this.chevronSeqIndex = 0;
     this.lastVignetteChunkChecked = -1;
     this.lastVignetteIdxEmitted = -1;
@@ -1743,11 +1750,15 @@ export class HorizonAssembler {
       this.chevronSeqIndex = 0;
       return;
     }
-    const step = absC >= 4.8 ? 0.5 : 1.0;
+    const isHard = absC >= 4.8;
+    const step = isHard ? 0.75 : 1.25;
+    const minSegGap = isHard ? MIN_CHEVRON_SPACING_HARD_SEGS : MIN_CHEVRON_SPACING_MED_SEGS;
+    if (absSeg - this.lastEmittedChevronAbsSeg < minSegGap) return;
     const prevSlot = Math.floor(prevBeat / step);
     const nextSlot = Math.floor(nextBeat / step);
     if (nextSlot <= prevSlot || nextSlot === this.lastEmittedChevronBeat) return;
     this.lastEmittedChevronBeat = nextSlot;
+    this.lastEmittedChevronAbsSeg = absSeg;
 
     const isRight = seg.curve > 0;
     const outsideOffset = isRight ? -baseOffset : baseOffset;

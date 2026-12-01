@@ -1875,6 +1875,9 @@ function clearTunnelAndPortalProps(segments: RoadSegment[]): void {
   }
 }
 
+export const MIN_CHEVRON_SPACING_HARD_SEGS = 8;
+export const MIN_CHEVRON_SPACING_MED_SEGS = 12;
+
 /**
  * Geometry-driven Japanese-style curve signage & directional delineators (矢羽根).
  */
@@ -1952,7 +1955,8 @@ function populateChunkChevrons(
     }
 
     const isHard = lobePeak >= hardThreshold;
-    const stepSegs = Math.max(4, Math.round(segmentsPerBeat * (isHard ? 0.5 : 1.0)));
+    const minSpacing = isHard ? MIN_CHEVRON_SPACING_HARD_SEGS : MIN_CHEVRON_SPACING_MED_SEGS;
+    const stepSegs = Math.max(minSpacing, Math.round(segmentsPerBeat * (isHard ? 0.75 : 1.25)));
     const dir = isRight ? 0 : 1;
     let seqIndex = 0;
 

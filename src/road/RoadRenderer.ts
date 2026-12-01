@@ -915,6 +915,7 @@ export class RoadRenderer {
         const resolvedKind = s.kind === 'tree' ? palette.scenery.tree : s.kind;
         if (palette.scenery.hideKinds?.has(resolvedKind)) continue;
 
+        const nearPlanePropCull = p1.cameraZ <= Math.max(cameraDepth * 4, track.segmentLength * 0.45);
         const spriteScale = s.scale ?? 1;
         const propPpu = scaledPpu * spriteScale;
         const propRefPpu = propPpu * (640 / Math.max(1, width));
@@ -922,8 +923,8 @@ export class RoadRenderer {
         // Unified per-category distance & PPU fade driven by PROP_REGISTRY horizon profiles
         let propFogFactor = 0;
         let targetAlpha = propAlpha;
-        let preCulledProp = false;
-        if (!legacy) {
+        let preCulledProp = nearPlanePropCull;
+        if (!nearPlanePropCull && !legacy) {
           const { maxRatio, fadeRatioSpan, minRefPpu, fadePpuSpan } =
             PROP_REGISTRY[resolvedKind].horizonProfile;
 
@@ -1027,6 +1028,16 @@ export class RoadRenderer {
 
         // Per-prop vertical crest culling using actual world height
         if (p1.screenY - getPropWorldHeight(resolvedKind) * propPpu >= segClipY) continue;
+
+        // Skip centered suspension-tower body once both legs are outside [0, width] and lower beam is above top of viewport
+        if (
+          resolvedKind === 'suspension-tower' &&
+          sx - 2080 * propPpu < -2 &&
+          sx + 2080 * propPpu > width + 2 &&
+          p1.screenY - 3920 * propPpu < 0
+        ) {
+          continue;
+        }
 
         if (!legacy) {
           if (
@@ -1373,7 +1384,7 @@ export class RoadRenderer {
             }
           } else {
             const pOffsetSpan = slot * 10;
-            // Batched catenary wire draw with exact de Casteljau [0, tGrow] clipping
+            // Batched catenary wire draw with exact de Casteljau [0, tClip] & [0, tGrow] clipping
             ctx.beginPath();
             for (let k = 0; k < 5; k++) {
               const xNearRaw = this.currentPylonPoints[k * 2]!;
@@ -1385,16 +1396,29 @@ export class RoadRenderer {
               const dy = yNearRaw - yFar;
               const tClip = computeNearClipT(xFar, yFar, dx, dy, minClipX, maxClipX, minClipY, maxClipY);
               if (tClip <= 0) continue;
-              const xNear = xFar + dx * tClip;
-              const yNear = yFar + dy * tClip;
+
+              const rawDist = Math.hypot(dx, dy);
+              const sagRatio = isCrossing ? 0.05 : 0.09;
+              const sag = Math.min(maxSag, Math.max(1.5, rawDist * sagRatio));
+              const rawMidX = xFar + dx * 0.5;
+              const rawMidY = yFar + dy * 0.5 + sag;
+
+              let xNear = xNearRaw;
+              let yNear = yNearRaw;
+              let midX = rawMidX;
+              let midY = rawMidY;
+              if (tClip < 0.999) {
+                const c0x = xFar + (rawMidX - xFar) * tClip;
+                const c0y = yFar + (rawMidY - yFar) * tClip;
+                const c1x = rawMidX + (xNearRaw - rawMidX) * tClip;
+                const c1y = rawMidY + (yNearRaw - rawMidY) * tClip;
+                xNear = c0x + (c1x - c0x) * tClip;
+                yNear = c0y + (c1y - c0y) * tClip;
+                midX = c0x;
+                midY = c0y;
+              }
 
               drewAnyWire = true;
-              const dist = Math.hypot(xNear - xFar, yNear - yFar);
-              const sagRatio = isCrossing ? 0.05 : 0.09;
-              const sag = Math.min(maxSag, Math.max(1.5, dist * sagRatio));
-              const midX = (xNear + xFar) * 0.5;
-              const midY = (yNear + yFar) * 0.5 + sag;
-
               ctx.moveTo(xNear, yNear);
               if (tGrow < 0.999) {
                 const q0x = xNear + (midX - xNear) * tGrow;
@@ -1425,14 +1449,29 @@ export class RoadRenderer {
                   const dy = yNearRaw - yFar;
                   const tClip = computeNearClipT(xFar, yFar, dx, dy, minClipX, maxClipX, minClipY, maxClipY);
                   if (tClip <= 0) continue;
-                  const xNear = xFar + dx * tClip;
-                  const yNear = yFar + dy * tClip;
 
-                  const dist = Math.hypot(xNear - xFar, yNear - yFar);
+                  const rawDist = Math.hypot(dx, dy);
                   const sagRatio = isCrossing ? 0.05 : 0.09;
-                  const sag = Math.min(maxSag, Math.max(1.5, dist * sagRatio));
+                  const sag = Math.min(maxSag, Math.max(1.5, rawDist * sagRatio));
+                  const rawMidX = xFar + dx * 0.5;
+                  const rawMidY = yFar + dy * 0.5 + sag;
+
+                  let xNear = xNearRaw;
+                  let yNear = yNearRaw;
+                  let midX = rawMidX;
+                  let midY = rawMidY;
+                  if (tClip < 0.999) {
+                    const c0x = xFar + (rawMidX - xFar) * tClip;
+                    const c0y = yFar + (rawMidY - yFar) * tClip;
+                    const c1x = rawMidX + (xNearRaw - rawMidX) * tClip;
+                    const c1y = rawMidY + (yNearRaw - rawMidY) * tClip;
+                    xNear = c0x + (c1x - c0x) * tClip;
+                    yNear = c0y + (c1y - c0y) * tClip;
+                    midX = c0x;
+                    midY = c0y;
+                  }
                   ctx.moveTo(xNear, yNear);
-                  ctx.quadraticCurveTo((xNear + xFar) * 0.5, (yNear + yFar) * 0.5 + sag, xFar, yFar);
+                  ctx.quadraticCurveTo(midX, midY, xFar, yFar);
                 }
                 ctx.stroke();
               }
@@ -1523,6 +1562,7 @@ export class RoadRenderer {
     dir: -1 | 1,
     horizonDepth: number,
     cameraDepth: number,
+    width: number,
     height: number,
   ): void {
     let anchorN = -1;
@@ -1533,15 +1573,25 @@ export class RoadRenderer {
       if (!candidate || candidate.env !== 'bridge' || candidate.p1.cameraZ <= cameraDepth) break;
       anchorN = idx;
     }
-    if (anchorN === -1 || Math.abs(anchorN - startN) < 3) return;
+    if (anchorN === -1) return;
+    if (dir === 1 && Math.abs(anchorN - startN) < 3) return;
+    if (dir === -1 && anchorN > 1 && Math.abs(anchorN - startN) < 2) return;
 
     const anchorSeg = this.visible[anchorN]!;
-    const aW = anchorSeg.p1.screenW;
+    let aX = anchorSeg.p1.screenX;
+    let aY = anchorSeg.p1.screenY;
+    let aW = anchorSeg.p1.screenW;
+    if (dir === -1 && aY > height && anchorSeg.p2.screenY < aY) {
+      const clipT = clamp01((height - anchorSeg.p2.screenY) / (aY - anchorSeg.p2.screenY));
+      aX = anchorSeg.p2.screenX + (aX - anchorSeg.p2.screenX) * clipT;
+      aY = anchorSeg.p2.screenY + (aY - anchorSeg.p2.screenY) * clipT;
+      aW = anchorSeg.p2.screenW + (aW - anchorSeg.p2.screenW) * clipT;
+    }
     const aR = aW / Math.max(6, 2 * LANES);
     const aParH = Math.max(1, Math.round(aW * 0.16));
-    const leftAnchorX = anchorSeg.p1.screenX - aW - aR * 0.5;
-    const rightAnchorX = anchorSeg.p1.screenX + aW + aR * 0.5;
-    const anchorY = anchorSeg.p1.screenY - aParH;
+    const leftAnchorX = aX - aW - aR * 0.5;
+    const rightAnchorX = aX + aW + aR * 0.5;
+    const anchorY = aY - aParH;
 
     const sagY = Math.abs(anchorY - peakY) * 0.14;
     const lMidX = (leftPeakX + leftAnchorX) * 0.5;
@@ -1561,17 +1611,31 @@ export class RoadRenderer {
       const sampleN = Math.round(startN + (anchorN - startN) * t);
       const sSeg = this.visible[sampleN];
       if (!sSeg || sSeg.env !== 'bridge' || sSeg.p1.cameraZ <= cameraDepth) continue;
-      const sW = sSeg.p1.screenW;
+      let sX = sSeg.p1.screenX;
+      let sY = sSeg.p1.screenY;
+      let sW = sSeg.p1.screenW;
+      if (sY > height && sSeg.p2.screenY < sY) {
+        const sClipT = clamp01((height - sSeg.p2.screenY) / (sY - sSeg.p2.screenY));
+        sX = sSeg.p2.screenX + (sX - sSeg.p2.screenX) * sClipT;
+        sY = sSeg.p2.screenY + (sY - sSeg.p2.screenY) * sClipT;
+        sW = sSeg.p2.screenW + (sW - sSeg.p2.screenW) * sClipT;
+      }
       const sR = sW / Math.max(6, 2 * LANES);
-      const sParTopY = sSeg.p1.screenY - Math.max(1, Math.round(sW * 0.16));
+      const sParTopY = sY - Math.max(1, Math.round(sW * 0.16));
       const omt = 1 - t;
       const cy = omt * omt * peakY + 2 * omt * t * midY + t * t * anchorY;
-      if (sParTopY > cy && cy <= height + 20) {
-        const dropH = Math.max(1, Math.round(sParTopY - cy));
-        const lDropX = Math.round(sSeg.p1.screenX - sW - sR * 0.5);
-        const rDropX = Math.round(sSeg.p1.screenX + sW + sR * 0.5);
-        ctx.fillRect(lDropX, Math.round(cy), 1, dropH);
-        ctx.fillRect(rDropX, Math.round(cy), 1, dropH);
+      if (sParTopY > cy && cy <= height + 20 && sParTopY >= 0) {
+        const topYClamped = Math.max(0, Math.round(cy));
+        const botYClamped = Math.min(height + 20, Math.round(sParTopY));
+        const dropH = Math.max(1, botYClamped - topYClamped);
+        const lDropX = Math.round(sX - sW - sR * 0.5);
+        const rDropX = Math.round(sX + sW + sR * 0.5);
+        if (lDropX >= -20 && lDropX <= width + 20) {
+          ctx.fillRect(lDropX, topYClamped, 1, dropH);
+        }
+        if (rDropX >= -20 && rDropX <= width + 20) {
+          ctx.fillRect(rDropX, topYClamped, 1, dropH);
+        }
       }
     }
   }
@@ -1588,7 +1652,7 @@ export class RoadRenderer {
     wireMaxN: number,
     horizonDepth: number,
     cameraDepth: number,
-    _width: number,
+    width: number,
     height: number,
     legacy: boolean,
     activeAlpha: number,
@@ -1626,6 +1690,7 @@ export class RoadRenderer {
             1,
             horizonDepth,
             cameraDepth,
+            width,
             height,
           );
         }
@@ -1673,25 +1738,55 @@ export class RoadRenderer {
           ctx.strokeStyle = cableColor;
           ctx.fillStyle = cableColor;
           ctx.lineWidth = lineW;
+          const minCX = -width;
+          const maxCX = width * 2;
+          const minCY = -height * 2.5;
+          const maxCY = height * 1.75;
+          const tClipL = computeNearClipT(farLeftX, farPeakY, leftPeakX - farLeftX, topY - farPeakY, minCX, maxCX, minCY, maxCY);
+          const tClipR = computeNearClipT(farRightX, farPeakY, rightPeakX - farRightX, topY - farPeakY, minCX, maxCX, minCY, maxCY);
+
           ctx.beginPath();
-          ctx.moveTo(leftPeakX, topY);
           if (tGrow < 0.999) {
             const lq0x = leftPeakX + (cpLeftX - leftPeakX) * tGrow;
             const lq0y = topY + (cpY - topY) * tGrow;
             const lq1x = cpLeftX + (farLeftX - cpLeftX) * tGrow;
             const lq1y = cpY + (farPeakY - cpY) * tGrow;
+            ctx.moveTo(leftPeakX, topY);
             ctx.quadraticCurveTo(lq0x, lq0y, lq0x + (lq1x - lq0x) * tGrow, lq0y + (lq1y - lq0y) * tGrow);
 
-            ctx.moveTo(rightPeakX, topY);
             const rq0x = rightPeakX + (cpRightX - rightPeakX) * tGrow;
             const rq0y = topY + (cpY - topY) * tGrow;
             const rq1x = cpRightX + (farRightX - cpRightX) * tGrow;
             const rq1y = cpY + (farPeakY - cpY) * tGrow;
+            ctx.moveTo(rightPeakX, topY);
             ctx.quadraticCurveTo(rq0x, rq0y, rq0x + (rq1x - rq0x) * tGrow, rq0y + (rq1y - rq0y) * tGrow);
           } else {
-            ctx.quadraticCurveTo(cpLeftX, cpY, farLeftX, farPeakY);
-            ctx.moveTo(rightPeakX, topY);
-            ctx.quadraticCurveTo(cpRightX, cpY, farRightX, farPeakY);
+            if (tClipL > 0) {
+              if (tClipL < 0.999) {
+                const c0x = farLeftX + (cpLeftX - farLeftX) * tClipL;
+                const c0y = farPeakY + (cpY - farPeakY) * tClipL;
+                const c1x = cpLeftX + (leftPeakX - cpLeftX) * tClipL;
+                const c1y = cpY + (topY - cpY) * tClipL;
+                ctx.moveTo(c0x + (c1x - c0x) * tClipL, c0y + (c1y - c0y) * tClipL);
+                ctx.quadraticCurveTo(c0x, c0y, farLeftX, farPeakY);
+              } else {
+                ctx.moveTo(leftPeakX, topY);
+                ctx.quadraticCurveTo(cpLeftX, cpY, farLeftX, farPeakY);
+              }
+            }
+            if (tClipR > 0) {
+              if (tClipR < 0.999) {
+                const c0x = farRightX + (cpRightX - farRightX) * tClipR;
+                const c0y = farPeakY + (cpY - farPeakY) * tClipR;
+                const c1x = cpRightX + (rightPeakX - cpRightX) * tClipR;
+                const c1y = cpY + (topY - cpY) * tClipR;
+                ctx.moveTo(c0x + (c1x - c0x) * tClipR, c0y + (c1y - c0y) * tClipR);
+                ctx.quadraticCurveTo(c0x, c0y, farRightX, farPeakY);
+              } else {
+                ctx.moveTo(rightPeakX, topY);
+                ctx.quadraticCurveTo(cpRightX, cpY, farRightX, farPeakY);
+              }
+            }
           }
           ctx.stroke();
 
@@ -1735,13 +1830,13 @@ export class RoadRenderer {
   private finishNearestBridgeTowerCables(
     ctx: CanvasRenderingContext2D,
     cameraDepth: number,
-    _width: number,
+    width: number,
     height: number,
     wireMaxN: number,
     horizonDepth: number,
     legacy: boolean,
   ): void {
-    if (!this.bridgeTowerActive || legacy || this.bridgeTowerFarN < 3 || this.bridgeTowerFarN >= wireMaxN) {
+    if (!this.bridgeTowerActive || legacy || this.bridgeTowerFarN < 1 || this.bridgeTowerFarN >= wireMaxN) {
       return;
     }
     if (typeof ctx.quadraticCurveTo !== 'function') return;
@@ -1769,6 +1864,7 @@ export class RoadRenderer {
       -1,
       this.visible.length,
       cameraDepth,
+      width,
       height,
     );
     if (spanAlpha < 0.98) {
@@ -1823,43 +1919,50 @@ export class RoadRenderer {
         const dirX = vx / vLen;
         const dirY = vy / vLen;
 
-        // Skip wire if attachment point is already past the viewport border pointing outward
-        if (
-          (xNear < -40 && dirX <= 0) ||
-          (xNear > width + 40 && dirX >= 0) ||
-          (yNear < -40 && dirY <= 0) ||
-          (yNear > height + 40 && dirY >= 0)
-        ) {
-          continue;
+        // Slab ray-box clip against viewport margin [-24, width + 24] x [-24, height + 24]
+        const minX = -24;
+        const maxX = width + 24;
+        const minY = -24;
+        const maxY = height + 24;
+        let tEnter = 0;
+        let tExit = width + height;
+
+        if (Math.abs(dirX) < 1e-6) {
+          if (xNear < minX || xNear > maxX) continue;
+        } else {
+          const tx1 = (minX - xNear) / dirX;
+          const tx2 = (maxX - xNear) / dirX;
+          tEnter = Math.max(tEnter, Math.min(tx1, tx2));
+          tExit = Math.min(tExit, Math.max(tx1, tx2));
         }
 
-        // Compute exit distance against ALL 4 viewport margins (left, right, top, bottom)
-        const tx =
-          dirX > 0.001
-            ? (width + 24 - xNear) / dirX
-            : dirX < -0.001
-              ? (-24 - xNear) / dirX
-              : 1e6;
-        const ty =
-          dirY > 0.001
-            ? (height + 24 - yNear) / dirY
-            : dirY < -0.001
-              ? (-24 - yNear) / dirY
-              : 1e6;
-        const extLen = Math.max(80, Math.min(width + height, Math.min(tx, ty) + 24));
-        const exitX = xNear + dirX * extLen;
-        const exitY = yNear + dirY * extLen;
-        const sag = Math.min(height * 0.07, extLen * 0.035);
+        if (Math.abs(dirY) < 1e-6) {
+          if (yNear < minY || yNear > maxY) continue;
+        } else {
+          const ty1 = (minY - yNear) / dirY;
+          const ty2 = (maxY - yNear) / dirY;
+          tEnter = Math.max(tEnter, Math.min(ty1, ty2));
+          tExit = Math.min(tExit, Math.max(ty1, ty2));
+        }
+
+        if (tExit <= tEnter || tExit <= 0) continue;
+
+        const startX = xNear + dirX * tEnter;
+        const startY = yNear + dirY * tEnter;
+        const exitX = xNear + dirX * tExit;
+        const exitY = yNear + dirY * tExit;
+        const extLen = Math.max(40, tExit - tEnter);
+        const sag = Math.min(height * 0.14, Math.max(1.5, extLen * 0.09));
 
         drewAny = true;
         if (legacy) {
           ctx.beginPath();
-          ctx.moveTo(xNear, yNear);
-          ctx.quadraticCurveTo((xNear + exitX) * 0.5, (yNear + exitY) * 0.5 + sag, exitX, exitY);
+          ctx.moveTo(startX, startY);
+          ctx.quadraticCurveTo((startX + exitX) * 0.5, (startY + exitY) * 0.5 + sag, exitX, exitY);
           ctx.stroke();
         } else {
-          ctx.moveTo(xNear, yNear);
-          ctx.quadraticCurveTo((xNear + exitX) * 0.5, (yNear + exitY) * 0.5 + sag, exitX, exitY);
+          ctx.moveTo(startX, startY);
+          ctx.quadraticCurveTo((startX + exitX) * 0.5, (startY + exitY) * 0.5 + sag, exitX, exitY);
         }
       }
 
@@ -2409,27 +2512,27 @@ export class RoadRenderer {
       ctx.fill();
     }
 
-    // Unified mirrored chrome rails, reflector lights, and joints across ALL distances (no w1=44 seam)
+    // Unified mirrored chrome rails, reflector lights, and joints across ALL distances (no w1=24 seam or mid-field cutoff)
     if (stripe === 0) {
-      const refX = useRectWalls ? mx : x1;
-      const refW = useRectWalls ? mw : w1;
-      const refR = useRectWalls ? mr : r1;
+      const refX = mx;
+      const refW = mw;
+      const refR = mr;
       const parHRef = Math.max(1, Math.round(refW * 0.16));
       const parW = Math.max(1, Math.round(refR * 0.65));
       const leftOuter = Math.round(refX - refW - refR);
       const rightOuter = Math.round(refX + refW + refR);
-      const topAnchorY = useRectWalls ? y2 - parH2 : y1 - parH1;
-      const baseAnchorY = useRectWalls ? (y1 + y2) * 0.5 : y1;
+      const baseAnchorY = (y1 + y2) * 0.5;
+      const topAnchorY = baseAnchorY - parHRef;
       const railY = Math.round(topAnchorY);
 
-      if (refW >= 10) {
+      if (refW >= 4) {
         const railW = Math.max(1, Math.round(refR * 0.25));
         ctx.fillStyle = this.fogBridgeRail[fogBand]!;
         ctx.fillRect(leftOuter, railY, railW, 1);
         ctx.fillRect(rightOuter - railW, railY, railW, 1);
       }
 
-      if (refW >= 6) {
+      if (refW >= 2) {
         const reflSize = Math.max(1, Math.min(4, Math.round(parHRef * 0.34)));
         const reflY = Math.round(baseAnchorY - parHRef * 0.68);
         const inset = Math.min(1, Math.max(0, parW - reflSize));
@@ -2503,25 +2606,25 @@ export class RoadRenderer {
     }
 
     if (stripe === 0) {
-      const refX = useRectWalls ? mx : x1;
-      const refW = useRectWalls ? mw : w1;
-      const refR = useRectWalls ? mr : r1;
+      const refX = mx;
+      const refW = mw;
+      const refR = mr;
       const parHRef = Math.max(1, Math.round(refW * 0.22));
       const wallW = Math.max(1, Math.round(refR * 0.75));
       const leftOuter = Math.round(refX - refW - refR);
       const rightOuter = Math.round(refX + refW + refR);
-      const topAnchorY = useRectWalls ? y2 - parH2 : y1 - parH1;
-      const baseAnchorY = useRectWalls ? (y1 + y2) * 0.5 : y1;
+      const baseAnchorY = (y1 + y2) * 0.5;
+      const topAnchorY = baseAnchorY - parHRef;
       const railY = Math.round(topAnchorY);
 
-      if (refW >= 10) {
+      if (refW >= 4) {
         const railW = Math.max(1, Math.round(refR * 0.3));
         ctx.fillStyle = fogBand === 0 ? palette.mountainRim : this.fogLane[fogBand]!;
         ctx.fillRect(leftOuter, railY, railW, 1);
         ctx.fillRect(rightOuter - railW, railY, railW, 1);
       }
 
-      if (refW >= 6) {
+      if (refW >= 2) {
         const reflSize = Math.max(1, Math.min(4, Math.round(parHRef * 0.28)));
         const reflY = Math.round(baseAnchorY - parHRef * 0.58);
         const inset = Math.min(1, Math.max(0, wallW - reflSize));

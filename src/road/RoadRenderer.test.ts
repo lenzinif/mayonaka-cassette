@@ -695,18 +695,18 @@ describe('RoadRenderer — Rendering Environments', () => {
       return { ctx, drawAlphas };
     }
 
-    it('fades lamp, jihanki, and Band D building smoothly inside their category thresholds and draws at alpha 1 closer up', () => {
+    it('fades lamp, phonebooth, and Band D building smoothly inside their category thresholds and draws at alpha 1 closer up', () => {
       const drawDistance = 300;
       const baseView: RoadView = { ...defaultView, drawDistance };
 
       const cases: Array<{
-        kind: 'lamp' | 'jihanki' | 'building';
+        kind: 'lamp' | 'phonebooth' | 'building';
         offset: number;
         farN: number;
         nearN: number;
       }> = [
         { kind: 'lamp', offset: 1.3, farN: 245, nearN: 120 },
-        { kind: 'jihanki', offset: 1.4, farN: 148, nearN: 75 },
+        { kind: 'phonebooth', offset: 1.4, farN: 148, nearN: 75 },
         { kind: 'building', offset: 7.0, farN: 280, nearN: 140 },
       ];
 

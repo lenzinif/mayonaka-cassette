@@ -12,7 +12,7 @@ import type { PropBand, PropKind, RoadSegment, RoadSprite } from './RoadSegment'
  */
 
 export type VignetteId =
-  | 'jihanki-corner'
+  | 'rest-corner'
   | 'bus-stop'
   | 'parking-area'
   | 'shrine-gate';
@@ -54,19 +54,16 @@ export interface RoadChunkVignetteSlot {
  */
 export const VIGNETTE_PREFABS: Record<VignetteId, VignettePrefab> = {
   /**
-   * Roadside convenience & jihanki corner (urban / semiurban rest stop):
-   * Illuminated Japanese vending machines alongside a kiosk facade, NTT phone booth,
-   * wooden bench, and streetlamp.
+   * Roadside convenience & rest corner (urban / semiurban rest stop):
+   * Illuminated kiosk facade alongside an NTT phone booth, wooden bench, and streetlamp.
    */
-  'jihanki-corner': {
-    id: 'jihanki-corner',
-    description: 'Angolo sosta con distributori automatici jihanki, chiosco illuminato, cabina telefonica, panchina e lampione',
+  'rest-corner': {
+    id: 'rest-corner',
+    description: 'Angolo sosta con chiosco illuminato, cabina telefonica, panchina e lampione',
     band: 'B',
     baseOffset: 2.6,
     members: [
       { kind: 'lamp', dSeg: -10, dOffset: -0.7 },
-      { kind: 'jihanki', dSeg: -5, dOffset: 0.05 },
-      { kind: 'jihanki', dSeg: -2, dOffset: 0.12 },
       { kind: 'kiosk', dSeg: 3, dOffset: 0.55 },
       { kind: 'phonebooth', dSeg: 7, dOffset: 0.1 },
       { kind: 'bench', dSeg: 12, dOffset: 0.15 },

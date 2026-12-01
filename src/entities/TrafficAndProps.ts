@@ -2,6 +2,7 @@ import { tuning } from '@src/config/tuning';
 import { SeededRandom } from '@src/core/SeededRandom';
 import type { PlayerCar } from '@src/entities/PlayerCar';
 import { isStreamingTrack, type StreamingTrack } from '@src/road/HorizonAssembler';
+import { blendDetail, detailFactor } from '@src/road/RoadsideProps';
 import {
   getEffectivePropOffset,
   getEffectiveTruckLaneOffset,
@@ -154,8 +155,6 @@ function propHitHalfWidth(kind: PropKind): number {
       return 0.14;
     case 'building':
       return 0.8;
-    case 'jihanki':
-      return 0.2;
     case 'phonebooth':
       return 0.18;
     case 'gantry':
@@ -1010,205 +1009,173 @@ export function drawKeiTruck(
   const cabColor = TRUCK_CAB_COLORS[v]!;
   const bedColor = TRUCK_BED_COLORS[v]!;
   const cargoColor = TRUCK_CARGO_COLORS[v]!;
-
-  // Distant low-LOD silhouette (<16px wide): 5 crisp pixel rects, zero save/restore overhead
-  if (w < 16) {
-    const sx = Math.round(screenX - w * 0.5);
-    const sy = Math.round(screenY);
-    const cabH = Math.max(2, Math.round(h * 0.42));
-    const cargoH = Math.max(1, Math.round(h * 0.24));
-    const bedH = Math.max(1, h - cabH - cargoH);
-    ctx.fillStyle = cabColor;
-    ctx.fillRect(sx, sy - h, w, cabH);
-    ctx.fillStyle = cargoColor;
-    ctx.fillRect(sx, sy - bedH - cargoH, w, cargoH);
-    ctx.fillStyle = bedColor;
-    ctx.fillRect(sx, sy - bedH, w, bedH);
-    ctx.fillStyle = '#ff0055';
-    ctx.fillRect(sx, sy - Math.max(2, bedH), 1, 1);
-    ctx.fillRect(sx + w - 1, sy - Math.max(2, bedH), 1, 1);
-    return;
-  }
-
   const halfW = Math.max(2, Math.round(w * 0.5));
 
-  // Mid-LOD fast path (<28px wide without knockdown/tilt): crisp 10-rect truck, zero save/translate/rotate/restore
-  if (w < 28 && !isKnocked && Math.abs(tiltAngle) < 0.02) {
-    const rx = Math.round(screenX);
-    const ry = Math.round(screenY);
-    const tireW = Math.max(2, Math.round(w * 0.2));
-    const tireH = Math.max(2, Math.round(h * 0.23));
-    const cabW = Math.round(w * 0.88);
-    const cabH = Math.round(h * 0.44);
-    const bedH = Math.round(h * 0.34);
-    const bedY = ry - Math.round(tireH * 0.75 + bedH);
-
-    ctx.fillStyle = 'rgba(8, 2, 20, 0.6)';
-    ctx.fillRect(rx - halfW - 1, ry - 1, w + 2, 2);
-    ctx.fillStyle = '#12091f';
-    ctx.fillRect(rx - halfW + 1, ry - tireH, tireW, tireH);
-    ctx.fillRect(rx + halfW - tireW - 1, ry - tireH, tireW, tireH);
-    ctx.fillStyle = cabColor;
-    ctx.fillRect(rx - Math.round(cabW * 0.5), ry - h, cabW, cabH);
-    ctx.fillStyle = '#1a0c33';
-    ctx.fillRect(rx - Math.round(cabW * 0.34), ry - h + Math.round(cabH * 0.16), Math.round(cabW * 0.68), Math.round(cabH * 0.46));
-    ctx.fillStyle = cargoColor;
-    ctx.fillRect(rx - Math.round(w * 0.41), ry - Math.round(h * 0.65), Math.round(w * 0.82), Math.round(h * 0.27));
-    ctx.fillStyle = bedColor;
-    ctx.fillRect(rx - halfW, bedY, w, bedH);
-    const tailW = Math.max(2, Math.round(w * 0.22));
-    const tailY = bedY + bedH - Math.max(2, Math.round(bedH * 0.26)) - 1;
-    ctx.fillStyle = '#ff2a6d';
-    ctx.fillRect(rx - Math.round(halfW * 0.9), tailY, tailW, 2);
-    ctx.fillRect(rx + Math.round(halfW * 0.9) - tailW, tailY, tailW, 2);
-    ctx.fillStyle = '#ffd319';
-    ctx.fillRect(rx - Math.max(1, Math.round(w * 0.09)), tailY, Math.max(2, Math.round(w * 0.18)), 2);
-    return;
-  }
-
-  ctx.save();
-  ctx.translate(Math.round(screenX), Math.round(screenY));
   const effectiveTilt =
     tiltAngle * 0.45 + (roadCurve ? Math.max(-0.15, Math.min(0.15, roadCurve * 0.015)) : 0);
-  if (Math.abs(effectiveTilt) > 0.005) {
+  const needsTransform = Math.abs(effectiveTilt) > 0.005;
+  let ox = Math.round(screenX);
+  let oy = Math.round(screenY);
+  if (needsTransform) {
+    ctx.save();
+    ctx.translate(ox, oy);
     ctx.rotate(effectiveTilt * (isKnocked ? 0.75 : 1.0));
+    ox = 0;
+    oy = 0;
   }
 
-  // 1. Ground shadow footprint - clean dark rectangular shadow, no stripe or wobble
-  ctx.fillStyle = 'rgba(8, 2, 20, 0.65)';
-  ctx.fillRect(-halfW - 2, -Math.max(1, Math.round(h * 0.06)), w + 4, Math.max(2, Math.round(h * 0.1)));
+  // Smooth progressive LOD factors (no discrete w=16 / w=28 tier jumps)
+  const tMid = detailFactor(w, 8, 18);
+  const tNear = detailFactor(w, 18, 32);
 
-  // 2. Rear tires & mudflaps
+  // 1. Ground shadow footprint (emerges smoothly in mid/near foreground)
+  if (tMid > 0.04) {
+    ctx.fillStyle = 'rgba(8, 2, 20, 0.65)';
+    ctx.fillRect(ox - halfW - 2, oy - Math.max(1, Math.round(h * 0.06)), w + 4, Math.max(2, Math.round(h * 0.1)));
+  }
+
+  // 2. Rear tires & mudflaps (always part of base truck silhouette)
   const tireW = Math.max(2, Math.round(w * 0.2));
   const tireH = Math.max(2, Math.round(h * 0.23));
-  const leftTireX = Math.round(-halfW * 0.94);
-  const rightTireX = Math.round(halfW * 0.94 - tireW);
+  const leftTireX = ox + Math.round(-halfW * 0.94);
+  const rightTireX = ox + Math.round(halfW * 0.94 - tireW);
   ctx.fillStyle = '#12091f';
-  ctx.fillRect(leftTireX, -tireH, tireW, tireH);
-  ctx.fillRect(rightTireX, -tireH, tireW, tireH);
+  ctx.fillRect(leftTireX, oy - tireH, tireW, tireH);
+  ctx.fillRect(rightTireX, oy - tireH, tireW, tireH);
 
-  // Mudflap brackets & white tire tread highlights
-  if (w >= 14) {
-    ctx.fillStyle = '#241138';
+  if (tNear > 0.04 && w >= 14) {
+    ctx.fillStyle = blendDetail(bedColor, '#241138', tNear);
     ctx.fillRect(
       leftTireX + tireW,
-      -Math.round(tireH * 0.65),
+      oy - Math.round(tireH * 0.65),
       Math.max(1, rightTireX - (leftTireX + tireW)),
       Math.max(1, Math.round(tireH * 0.28)),
     );
-    ctx.fillStyle = '#f6e7ff';
-    ctx.fillRect(leftTireX, -Math.max(2, Math.round(tireH * 0.28)), tireW, Math.max(1, Math.round(tireH * 0.14)));
-    ctx.fillRect(rightTireX, -Math.max(2, Math.round(tireH * 0.28)), tireW, Math.max(1, Math.round(tireH * 0.14)));
+    ctx.fillStyle = blendDetail('#12091f', '#f6e7ff', tNear);
+    ctx.fillRect(leftTireX, oy - Math.max(2, Math.round(tireH * 0.28)), tireW, Math.max(1, Math.round(tireH * 0.14)));
+    ctx.fillRect(rightTireX, oy - Math.max(2, Math.round(tireH * 0.28)), tireW, Math.max(1, Math.round(tireH * 0.14)));
   }
 
   // 3. Forward cab-over driver cabin
-  const cabW = Math.round(w * 0.88);
-  const cabH = Math.round(h * 0.44);
-  const cabTop = -h;
-  const cabLeft = -Math.round(cabW * 0.5);
+  const cabW = Math.max(3, Math.round(w * 0.88));
+  const cabH = Math.max(2, Math.round(h * 0.44));
+  const cabTop = oy - h;
+  const cabLeft = ox - Math.round(cabW * 0.5);
   ctx.fillStyle = cabColor;
   ctx.fillRect(cabLeft, cabTop, cabW, cabH);
 
   // Roof highlight & rack rail
-  if (w >= 12) {
-    ctx.fillStyle = '#ffffff';
+  if (tNear > 0.04 && w >= 12) {
+    ctx.fillStyle = blendDetail(cabColor, '#ffffff', tNear);
     ctx.fillRect(cabLeft + 1, cabTop, cabW - 2, Math.max(1, Math.round(h * 0.03)));
   }
 
-  // Rear cab window + driver head silhouette
-  const winW = Math.round(cabW * 0.68);
-  const winH = Math.round(cabH * 0.46);
-  const winX = -Math.round(winW * 0.5);
-  const winY = cabTop + Math.round(cabH * 0.16);
-  ctx.fillStyle = '#1a0c33';
-  ctx.fillRect(winX, winY, winW, winH);
-  if (winW >= 6 && winH >= 4) {
-    // Driver silhouette on right-hand JDM side + cyan glass glare on left
-    const headS = Math.max(2, Math.round(winH * 0.55));
-    ctx.fillStyle = '#381a5c';
-    ctx.fillRect(winX + winW - headS - Math.max(1, Math.round(winW * 0.12)), winY + winH - headS, headS, headS);
-    ctx.fillStyle = '#05d9e8';
-    ctx.fillRect(winX + 1, winY + 1, Math.max(1, Math.round(winW * 0.25)), Math.max(1, winH - 2));
+  // Rear cab window + driver head silhouette (fades smoothly from cabColor)
+  if (tMid > 0.04) {
+    const winW = Math.max(2, Math.round(cabW * 0.68));
+    const winH = Math.max(2, Math.round(cabH * 0.46));
+    const winX = ox - Math.round(winW * 0.5);
+    const winY = cabTop + Math.round(cabH * 0.16);
+    const winCol = blendDetail(cabColor, '#1a0c33', tMid);
+    ctx.fillStyle = winCol;
+    ctx.fillRect(winX, winY, winW, winH);
+    if (tNear > 0.04 && winW >= 6 && winH >= 4) {
+      const headS = Math.max(2, Math.round(winH * 0.55));
+      ctx.fillStyle = blendDetail(winCol, '#381a5c', tNear);
+      ctx.fillRect(winX + winW - headS - Math.max(1, Math.round(winW * 0.12)), winY + winH - headS, headS, headS);
+      ctx.fillStyle = blendDetail(winCol, '#05d9e8', tNear);
+      ctx.fillRect(winX + 1, winY + 1, Math.max(1, Math.round(winW * 0.25)), Math.max(1, winH - 2));
+    }
   }
 
   // 4. Variant-specific pixel-art cargo in the flatbed
-  const cargoW = Math.round(w * 0.82);
-  const cargoH = Math.round(h * 0.27);
-  const cargoX = -Math.round(cargoW * 0.5);
-  const cargoY = -Math.round(h * 0.65);
+  const cargoW = Math.max(3, Math.round(w * 0.82));
+  const cargoH = Math.max(1, Math.round(h * 0.27));
+  const cargoX = ox - Math.round(cargoW * 0.5);
+  const cargoY = oy - Math.round(h * 0.65);
   ctx.fillStyle = cargoColor;
   ctx.fillRect(cargoX, cargoY, cargoW, cargoH);
 
-  if (w >= 14 && cargoH >= 4) {
+  if (tNear > 0.04 && w >= 14 && cargoH >= 4) {
     if (v === 0) {
       // Variant 0: Stacked Melon Soda bottle crates with neon green bottle caps
-      ctx.fillStyle = '#0d0221';
+      ctx.fillStyle = blendDetail(cargoColor, '#0d0221', tNear);
       ctx.fillRect(cargoX, cargoY + Math.round(cargoH * 0.48), cargoW, Math.max(1, Math.round(cargoH * 0.12)));
-      ctx.fillStyle = '#00f59b';
+      ctx.fillStyle = blendDetail(cargoColor, '#00f59b', tNear);
       const step = Math.max(2, Math.round(cargoW * 0.22));
       for (let bx = cargoX + 2; bx < cargoX + cargoW - 2; bx += step) {
         ctx.fillRect(bx, cargoY - Math.max(1, Math.round(cargoH * 0.16)), Math.max(1, step - 1), Math.max(1, Math.round(cargoH * 0.2)));
       }
     } else if (v === 1) {
       // Variant 1: Retro synth boombox / speaker cabinet stack
-      ctx.fillStyle = '#1a0933';
+      ctx.fillStyle = blendDetail(cargoColor, '#1a0933', tNear);
       const spkR = Math.max(2, Math.round(cargoH * 0.55));
       ctx.fillRect(cargoX + Math.round(cargoW * 0.14), cargoY + Math.round(cargoH * 0.2), spkR, spkR);
       ctx.fillRect(cargoX + cargoW - Math.round(cargoW * 0.14) - spkR, cargoY + Math.round(cargoH * 0.2), spkR, spkR);
-      ctx.fillStyle = '#ff2a6d';
-      ctx.fillRect(-Math.max(1, Math.round(cargoW * 0.12)), cargoY + Math.round(cargoH * 0.25), Math.max(2, Math.round(cargoW * 0.24)), Math.max(2, Math.round(cargoH * 0.45)));
+      ctx.fillStyle = blendDetail(cargoColor, '#ff2a6d', tNear);
+      ctx.fillRect(ox - Math.max(1, Math.round(cargoW * 0.12)), cargoY + Math.round(cargoH * 0.25), Math.max(2, Math.round(cargoW * 0.24)), Math.max(2, Math.round(cargoH * 0.45)));
     } else {
       // Variant 2: Kissaten / Fujiwara striped canvas tarpaulin canopy
-      ctx.fillStyle = '#140624';
+      ctx.fillStyle = blendDetail(cargoColor, '#140624', tNear);
       ctx.fillRect(cargoX, cargoY + Math.round(cargoH * 0.36), cargoW, Math.max(1, Math.round(cargoH * 0.26)));
-      ctx.fillStyle = '#fff3b0';
+      ctx.fillStyle = blendDetail(cargoColor, '#fff3b0', tNear);
       ctx.fillRect(cargoX + Math.round(cargoW * 0.2), cargoY + Math.round(cargoH * 0.42), Math.round(cargoW * 0.6), Math.max(1, Math.round(cargoH * 0.12)));
     }
   }
 
   // 5. Flatbed corrugated tailgate & side latches
-  const bedH = Math.round(h * 0.34);
-  const bedY = Math.round(-tireH * 0.75 - bedH);
+  const bedH = Math.max(1, Math.round(h * 0.34));
+  const bedY = oy - Math.round(tireH * 0.75 + bedH);
   ctx.fillStyle = bedColor;
-  ctx.fillRect(-halfW, bedY, w, bedH);
+  ctx.fillRect(ox - halfW, bedY, w, bedH);
 
-  // Top tailgate rim & corrugated horizontal ribs
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(-halfW, bedY, w, Math.max(1, Math.round(bedH * 0.09)));
-  ctx.fillStyle = '#1a0f2b';
-  ctx.fillRect(Math.round(-halfW * 0.92), bedY + Math.round(bedH * 0.35), Math.round(w * 0.92), Math.max(1, Math.round(bedH * 0.12)));
-  ctx.fillRect(Math.round(-halfW * 0.92), bedY + Math.round(bedH * 0.58), Math.round(w * 0.92), Math.max(1, Math.round(bedH * 0.12)));
-
-  // 6. Rear bumper, JDM yellow kei-plate & tail/hazard lights
-  const tailW = Math.max(2, Math.round(w * 0.22));
-  const tailH = Math.max(2, Math.round(bedH * 0.26));
-  const tailY = bedY + bedH - tailH - Math.max(1, Math.round(bedH * 0.08));
-  ctx.fillStyle = isKnocked ? '#fff3b0' : '#ff2a6d';
-  ctx.fillRect(Math.round(-halfW * 0.9), tailY, tailW, tailH);
-  ctx.fillRect(Math.round(halfW * 0.9 - tailW), tailY, tailW, tailH);
-
-  // Inner amber turn-signal pixel on tail lamps
-  if (tailW >= 4) {
-    ctx.fillStyle = '#ffd319';
-    const sigW = Math.max(1, Math.round(tailW * 0.35));
-    ctx.fillRect(Math.round(-halfW * 0.9), tailY, sigW, tailH);
-    ctx.fillRect(Math.round(halfW * 0.9 - sigW), tailY, sigW, tailH);
+  // Top tailgate rim & corrugated horizontal ribs (progressive emergence)
+  if (tMid > 0.04) {
+    ctx.fillStyle = blendDetail(bedColor, '#ffffff', tMid);
+    ctx.fillRect(ox - halfW, bedY, w, Math.max(1, Math.round(bedH * 0.09)));
+  }
+  if (tNear > 0.04) {
+    ctx.fillStyle = blendDetail(bedColor, '#1a0f2b', tNear);
+    ctx.fillRect(ox + Math.round(-halfW * 0.92), bedY + Math.round(bedH * 0.35), Math.round(w * 0.92), Math.max(1, Math.round(bedH * 0.12)));
+    ctx.fillRect(ox + Math.round(-halfW * 0.92), bedY + Math.round(bedH * 0.58), Math.round(w * 0.92), Math.max(1, Math.round(bedH * 0.12)));
   }
 
-  // Center yellow JDM kei-plate
-  const plateW = Math.max(2, Math.round(w * 0.18));
-  ctx.fillStyle = '#ffd319';
-  ctx.fillRect(-Math.round(plateW * 0.5), tailY, plateW, tailH);
-  if (plateW >= 5 && tailH >= 3) {
-    ctx.fillStyle = '#12091f';
-    ctx.fillRect(-Math.round(plateW * 0.3), tailY + 1, Math.max(2, Math.round(plateW * 0.6)), Math.max(1, tailH - 2));
+  // 6. Rear bumper, JDM yellow kei-plate & tail/hazard lights
+  const tailW = Math.max(1, Math.round(w * 0.22));
+  const tailH = Math.max(1, Math.round(bedH * 0.26));
+  const tailY = bedY + bedH - tailH - Math.max(1, Math.round(bedH * 0.08));
+  const tailCol = isKnocked ? '#fff3b0' : '#ff2a6d';
+  ctx.fillStyle = tailCol;
+  ctx.fillRect(ox + Math.round(-halfW * 0.9), tailY, tailW, tailH);
+  ctx.fillRect(ox + Math.round(halfW * 0.9 - tailW), tailY, tailW, tailH);
+
+  // Inner amber turn-signal pixel on tail lamps
+  if (tNear > 0.04 && tailW >= 4) {
+    ctx.fillStyle = blendDetail(tailCol, '#ffd319', tNear);
+    const sigW = Math.max(1, Math.round(tailW * 0.35));
+    ctx.fillRect(ox + Math.round(-halfW * 0.9), tailY, sigW, tailH);
+    ctx.fillRect(ox + Math.round(halfW * 0.9 - sigW), tailY, sigW, tailH);
+  }
+
+  // Center yellow JDM kei-plate (emerges smoothly)
+  if (tMid > 0.04) {
+    const plateW = Math.max(2, Math.round(w * 0.18));
+    const plateCol = blendDetail(bedColor, '#ffd319', tMid);
+    ctx.fillStyle = plateCol;
+    ctx.fillRect(ox - Math.round(plateW * 0.5), tailY, plateW, tailH);
+    if (tNear > 0.04 && plateW >= 5 && tailH >= 3) {
+      ctx.fillStyle = blendDetail(plateCol, '#12091f', tNear);
+      ctx.fillRect(ox - Math.round(plateW * 0.3), tailY + 1, Math.max(2, Math.round(plateW * 0.6)), Math.max(1, tailH - 2));
+    }
   }
 
   // Knocked-off hazard flash & pixel impact burst icon above cab
   if (isKnocked && w >= 10) {
     ctx.fillStyle = '#ffd319';
-    ctx.fillRect(-2, cabTop - Math.max(4, Math.round(h * 0.18)), 4, Math.max(3, Math.round(h * 0.12)));
+    ctx.fillRect(ox - 2, cabTop - Math.max(4, Math.round(h * 0.18)), 4, Math.max(3, Math.round(h * 0.12)));
   }
 
-  ctx.restore();
+  if (needsTransform) {
+    ctx.restore();
+  }
 }

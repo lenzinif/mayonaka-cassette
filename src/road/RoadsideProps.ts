@@ -93,7 +93,7 @@ function fogColor(baseHex: string, fogFactor: number, useAccent = false): string
 }
 
 /** Smoothstep LOD factor in `[0, 1]` as projected pixel size crosses `[startPx, fullPx]`. */
-function detailFactor(sizePx: number, startPx: number, fullPx: number): number {
+export function detailFactor(sizePx: number, startPx: number, fullPx: number): number {
   if (sizePx <= startPx) return 0;
   if (sizePx >= fullPx) return 1;
   const t = (sizePx - startPx) / (fullPx - startPx);
@@ -104,7 +104,7 @@ function detailFactor(sizePx: number, startPx: number, fullPx: number): number {
  * Zero-GC 7-step LUT color blend from `baseHex` (t=0) to `detailHex` (t=1).
  * Uses nested Maps (`baseHex -> detailHex`) so warm lookups allocate zero strings per frame.
  */
-function blendDetail(baseHex: string, detailHex: string, t: number): string {
+export function blendDetail(baseHex: string, detailHex: string, t: number): string {
   if (t <= 0.04 || baseHex === detailHex) return baseHex;
   if (t >= 0.96) return detailHex;
   if (!baseHex.startsWith('#') || !detailHex.startsWith('#')) {
@@ -183,10 +183,6 @@ const BUILDING_SIGN_BG = ['#ff0055', '#00f5d4', '#ffd166'] as const;
 const BUILDING_SIGN_TEXT = ['#ffffff', '#080417', '#120224'] as const;
 const BUILDING_AWNING = ['#ff2a85', '#00bbf9', '#ffbe0b'] as const;
 
-// Japanese Vending Machine (Jihanki)
-const JIHANKI_BODY = ['#f0f3f8', '#140e2b'] as const;
-const JIHANKI_TRIM = ['#d90429', '#ff007f'] as const;
-
 // Shuto Highway Overhead Gantry & VMS
 const GANTRY_STEEL = '#26203a';
 const GANTRY_STEEL_LIGHT = '#4a3e6b';
@@ -244,13 +240,14 @@ function drawPalm(
   const topY = y - h;
   const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
 
-  // Ground shadow pixel pad (near foreground only, suppressed in fog)
-  if (ppu >= 0.018 && trunkW >= 2 && fogFactor < 0.55) {
+  const leaf = 1320 * ppu;
+  // Ground shadow pixel pad (progressive foreground emergence, suppressed in fog)
+  const tNear = isAtmospheric ? 0 : detailFactor(leaf, 14, 34);
+  if (tNear > 0.25 && trunkW >= 2 && fogFactor < 0.55) {
     ctx.fillStyle = 'rgba(8, 2, 20, 0.55)';
     ctx.fillRect(Math.round(x - trunkW * 1.4), Math.round(y - 1), Math.round(trunkW * 2.8), Math.max(2, Math.round(trunkW * 0.45)));
   }
 
-  const leaf = 1320 * ppu;
   const trunkColor = fogColor(PALM_TRUNK, fogFactor, false);
   const trunkBandColor = fogColor('#2c1447', fogFactor, false);
   const trunkLightColor = fogColor(PALM_TRUNK_LIGHT, fogFactor, false);
@@ -258,29 +255,9 @@ function drawPalm(
   const shadeColor = fogColor(PALM_LEAF_SHADE[variant % PALM_LEAF_SHADE.length]!, fogFactor, false);
   const cocoColor = isAtmospheric ? trunkColor : fogColor('#240b36', fogFactor, false);
 
-  // Far LOD (leaf < 10): 2-segment curved trunk & splayed 4-frond silhouette matching full fan shape
-  if (leaf < 10) {
-    const midY = Math.round(y - h * 0.5);
-    const midX = Math.round(x + lean * 0.25);
-    ctx.fillStyle = trunkColor;
-    ctx.fillRect(Math.round(x - trunkW * 0.5), midY, Math.max(1, Math.round(trunkW)), Math.max(2, Math.round(h * 0.5)));
-    ctx.fillRect(Math.round(midX - trunkW * 0.4), Math.round(topY), Math.max(1, Math.round(trunkW * 0.85)), Math.max(2, Math.round(midY - topY)));
-    const cw = Math.max(3, Math.round(leaf * 0.48));
-    const ch = Math.max(2, Math.round(leaf * 0.28));
-    ctx.fillStyle = shadeColor;
-    ctx.fillRect(Math.round(topX - leaf * 0.9), Math.round(topY + leaf * 0.08), cw, ch);
-    ctx.fillRect(Math.round(topX + leaf * 0.9 - cw), Math.round(topY + leaf * 0.08), cw, ch);
-    ctx.fillStyle = leafColor;
-    ctx.fillRect(Math.round(topX - leaf * 0.52), Math.round(topY - ch * 0.65), cw, ch);
-    ctx.fillRect(Math.round(topX + leaf * 0.52 - cw), Math.round(topY - ch * 0.65), cw, ch);
-    ctx.fillRect(Math.round(topX - cw * 0.5), Math.round(topY - ch * 0.9), cw, ch);
-    return;
-  }
-
-  // Continuous tapered curved trunk with progressive ring/frond emergence (no abrupt LOD jumps)
-  const tNear = detailFactor(leaf, 18, 34);
-  const tSecFrond = detailFactor(leaf, 10, 22);
-  const rings = leaf >= 28 ? (trunkW >= 5 ? 6 : 4) : leaf >= 16 ? 3 : 2;
+  // Unified tapered curved trunk across all distances (no abrupt leaf=10 silhouette snap)
+  const tSecFrond = isAtmospheric ? 0 : detailFactor(leaf, 8, 22);
+  const rings = leaf >= 28 ? (trunkW >= 5 ? 6 : 4) : leaf >= 14 ? 3 : 2;
   const bandCol = blendDetail(trunkColor, trunkBandColor, tNear);
   const hiCol = blendDetail(trunkColor, trunkLightColor, tNear);
 
@@ -694,20 +671,9 @@ function drawLamp(
   const topY = Math.round(y - h);
   const poleCol = fogColor(LAMP_POLE, fogFactor, false);
   const lightCol = fogColor(LAMP_LIGHT, fogFactor, true);
-
-  // Far LOD (h < 22, e.g. ppu = 0.006 -> h = 16.8): compact <= 4 rect silhouette
-  if (h < 22) {
-    ctx.fillStyle = poleCol;
-    ctx.fillRect(rx, topY, 1, Math.max(2, Math.round(h)));
-    const armStartX = Math.round(Math.min(rx, rx + arm));
-    ctx.fillRect(armStartX, topY, Math.max(2, Math.round(Math.abs(arm))), 1);
-    ctx.fillStyle = lightCol;
-    ctx.fillRect(Math.round(rx + arm - 1), topY + 1, 3, 1);
-    return;
-  }
-
-  const tMid = detailFactor(h, 22, 48);
-  const tNear = detailFactor(h, 48, 76);
+  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
+  const tMid = isAtmospheric ? 0 : detailFactor(h, 16, 44);
+  const tNear = isAtmospheric ? 0 : detailFactor(h, 40, 72);
 
   // Base steel plinth (emerges smoothly)
   if (w >= 2 && tMid > 0.04) {
@@ -719,10 +685,10 @@ function drawLamp(
 
   // Vertical pole + neon rim highlight
   ctx.fillStyle = poleCol;
-  ctx.fillRect(Math.round(rx - w * 0.5), topY, w, Math.round(h));
+  ctx.fillRect(Math.round(rx - w * 0.5), topY, w, Math.max(2, Math.round(h)));
   if (w >= 2 && tMid > 0.04) {
     ctx.fillStyle = blendDetail(poleCol, fogColor(LAMP_POLE_EDGE, fogFactor, true), tMid);
-    ctx.fillRect(side < 0 ? rx : Math.round(rx - w * 0.5), topY, 1, Math.round(h));
+    ctx.fillRect(side < 0 ? rx : Math.round(rx - w * 0.5), topY, 1, Math.max(2, Math.round(h)));
   }
 
   // Horizontal cantilever arm
@@ -737,7 +703,7 @@ function drawLamp(
   const lampY = topY + w;
 
   // Near details: diagonal support strut & soft neon glow halos
-  if (tNear > 0.04 && ppu >= 0.016) {
+  if (tNear > 0.04) {
     if (w >= 2) {
       ctx.fillStyle = poleCol;
       ctx.fillRect(
@@ -1249,88 +1215,6 @@ function drawBuilding(
       ctx.fillRect(boardX + Math.round(boardW * 0.38), ky, Math.round(boardW * 0.22), kH);
       ctx.fillRect(boardX + Math.round(boardW * 0.68), ky, Math.round(boardW * 0.18), kH);
     }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 5. JAPANESE ROADSIDE VENDING MACHINE (Jihanki)
-// ---------------------------------------------------------------------------
-function drawJihanki(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  ppu: number,
-  variant: number,
-  fogFactor = 0,
-): void {
-  const w = Math.max(3, Math.round(1100 * ppu));
-  const h = Math.max(5, Math.round(2100 * ppu));
-  const left = Math.round(x - w * 0.5);
-  const topY = Math.round(y - h);
-  const v = variant % JIHANKI_BODY.length;
-  const bodyCol = fogColor(JIHANKI_BODY[v]!, fogFactor, false);
-  const trimCol = fogColor(JIHANKI_TRIM[v]!, fogFactor, true);
-  const darkCol = fogColor('#080514', fogFactor, false);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-  const tDetail = isAtmospheric ? 0 : detailFactor(w, 6, 14);
-
-  // Ground puddle / ambient light reflection
-  if (w >= 4 && !isAtmospheric) {
-    ctx.fillStyle = 'rgba(0, 245, 212, 0.28)';
-    ctx.fillRect(left - 2, y - 1, w + 4, Math.max(2, Math.round(h * 0.08)));
-  }
-
-  // Cabinet casing
-  ctx.fillStyle = bodyCol;
-  ctx.fillRect(left, topY, w, h);
-
-  // Accent header band & coin tray base
-  ctx.fillStyle = trimCol;
-  const trimH = Math.max(1, Math.round(h * 0.08));
-  ctx.fillRect(left, topY, w, trimH);
-  ctx.fillRect(left, y - trimH, w, trimH);
-
-  // Large illuminated glass display showcase
-  const winPad = Math.max(1, Math.round(w * 0.1));
-  const winX = left + winPad;
-  const winY = topY + trimH + winPad;
-  const winW = Math.max(2, w - winPad * 2);
-  const winH = Math.max(3, Math.round(h * 0.52));
-
-  // Showcase interior glass transitions smoothly from emissive glow to dark glass behind cans
-  const glowGlassCol = fogColor('#c7f9cc', fogFactor, true);
-  if (tDetail > 0.04 && winW >= 6 && winH >= 10) {
-    ctx.fillStyle = blendDetail(glowGlassCol, darkCol, tDetail);
-    ctx.fillRect(winX, winY, winW, winH);
-    const rowH = Math.floor(winH / 3);
-    const canW = Math.max(1, Math.floor(winW / 4) - 1);
-    const canH = Math.max(2, Math.round(rowH * 0.65));
-
-    ctx.fillStyle = blendDetail(glowGlassCol, fogColor('#00bbf9', fogFactor, true), tDetail);
-    for (let c = 0; c < 4; c++) {
-      ctx.fillRect(winX + 1 + c * (canW + 1), winY + 1, canW, canH);
-    }
-    ctx.fillStyle = blendDetail(glowGlassCol, fogColor('#ff0054', fogFactor, true), tDetail);
-    for (let c = 0; c < 4; c++) {
-      ctx.fillRect(winX + 1 + c * (canW + 1), winY + rowH + 1, canW, canH);
-    }
-    ctx.fillStyle = blendDetail(glowGlassCol, fogColor('#00f59b', fogFactor, true), tDetail);
-    for (let c = 0; c < 4; c++) {
-      ctx.fillRect(winX + 1 + c * (canW + 1), winY + rowH * 2 + 1, canW, canH);
-    }
-  } else {
-    ctx.fillStyle = glowGlassCol;
-    ctx.fillRect(winX, winY, winW, winH);
-  }
-
-  // Dispenser flap door & coin return
-  const flapW = Math.max(2, Math.round(w * 0.5));
-  const flapH = Math.max(1, Math.round(h * 0.14));
-  ctx.fillStyle = fogColor('#0b081a', fogFactor, false);
-  ctx.fillRect(Math.round(left + (w - flapW) * 0.5), y - trimH - flapH - 1, flapW, flapH);
-  if (tDetail > 0.04) {
-    ctx.fillStyle = blendDetail(bodyCol, fogColor('#ffd166', fogFactor, true), tDetail);
-    ctx.fillRect(Math.round(left + (w - flapW) * 0.5 + flapW * 0.7), y - trimH - flapH, Math.max(1, Math.round(flapW * 0.2)), Math.max(1, flapH - 1));
   }
 }
 
@@ -1925,10 +1809,10 @@ function drawVMS(
   const amberFace = fogColor(VMS_LED_AMBER, fogFactor, true);
   const brightFace = fogColor(VMS_LED_BRIGHT, fogFactor, true);
 
-  // Support posts
+  // Support posts (inset inside outer panel width so both legs stay well clear of the road edge)
   ctx.fillStyle = steelCol;
-  ctx.fillRect(Math.round(x - w * 0.35), y - legH, legW, legH);
-  ctx.fillRect(Math.round(x + w * 0.35 - legW), y - legH, legW, legH);
+  ctx.fillRect(Math.round(x - w * 0.28), y - legH, legW, legH);
+  ctx.fillRect(Math.round(x + w * 0.28 - legW), y - legH, legW, legH);
 
   // Outer display casing
   ctx.fillStyle = frameCol;
@@ -2242,18 +2126,6 @@ function drawPylon(
 
   const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
   const tLattice = isAtmospheric ? 0 : detailFactor(h, 46, 98);
-
-  if (h < 46) {
-    ctx.fillStyle = steelCol;
-    ctx.fillRect(rx - 1, topY + Math.round(h * 0.18), 2, Math.round(h * 0.82));
-    ctx.fillStyle = steelLightCol;
-    const armW = Math.max(6, Math.round(baseW * 1.6));
-    ctx.fillRect(Math.round(rx - armW * 0.5), topY + Math.round(h * 0.2), armW, 2);
-    ctx.fillRect(Math.round(rx - armW * 0.36), topY + Math.round(h * 0.36), Math.max(4, Math.round(armW * 0.72)), 1);
-    ctx.fillStyle = beaconCol;
-    ctx.fillRect(rx - 1, topY, 2, 2);
-    return;
-  }
 
   // Ground concrete footings (heavier for terminal anchor)
   ctx.fillStyle = footingCol;
@@ -2730,14 +2602,6 @@ function drawKiosk(
   const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
   const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
 
-  if (tDetail <= 0.04) {
-    ctx.fillStyle = bodyCol;
-    ctx.fillRect(left, topY, w, h);
-    ctx.fillStyle = awnCol;
-    ctx.fillRect(left, topY, w, Math.max(2, Math.round(h * 0.28)));
-    return;
-  }
-
   if (w >= 8 && tDetail > 0.45 && fogFactor < 0.5) {
     ctx.fillStyle = 'rgba(255, 200, 100, 0.25)';
     ctx.fillRect(left - 4, y - 2, w + 8, Math.max(2, Math.round(h * 0.1)));
@@ -2754,6 +2618,8 @@ function drawKiosk(
 
   ctx.fillStyle = awnCol;
   ctx.fillRect(awLeft, awY, awW, awH);
+
+  if (tDetail <= 0.04) return;
 
   if (w >= 14 && awH >= 4 && tDetail > 0.35) {
     ctx.fillStyle = blendDetail(awnCol, fogColor('#ffffff', fogFactor, true), tDetail);
@@ -2813,13 +2679,6 @@ function drawBench(
   const legColor = fogColor('#100d1c', fogFactor, false);
 
   const tBench = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY ? 0 : detailFactor(ppu, 0.0055, 0.011);
-  if (tBench <= 0.04) {
-    ctx.fillStyle = slatColor;
-    ctx.fillRect(left, topY, w, h);
-    ctx.fillStyle = legColor;
-    ctx.fillRect(left + 1, y - 1, Math.max(1, w - 2), 1);
-    return;
-  }
 
   if (fogFactor < 0.55 && tBench > 0.35) {
     ctx.fillStyle = 'rgba(8, 2, 20, 0.45)';
@@ -2864,14 +2723,6 @@ function drawBusStop(
   const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
   const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
 
-  if (tDetail <= 0.04) {
-    ctx.fillStyle = postCol;
-    ctx.fillRect(left, topY, w, h);
-    ctx.fillStyle = neonTrim;
-    ctx.fillRect(left, topY, w, Math.max(2, Math.round(h * 0.16)));
-    return;
-  }
-
   if (tDetail > 0.4 && fogFactor < 0.5) {
     ctx.fillStyle = 'rgba(0, 245, 212, 0.22)';
     ctx.fillRect(left - 2, y - 2, w + 4, Math.max(2, Math.round(h * 0.08)));
@@ -2882,12 +2733,14 @@ function drawBusStop(
   ctx.fillRect(left + Math.round(w * 0.08), topY, postW, h);
   ctx.fillRect(left + Math.round(w * 0.82) - postW, topY, postW, h);
 
-  ctx.fillStyle = fogFactor > 0.35
-    ? blendDetail(postCol, neonTrim, 0.35)
-    : 'rgba(0, 245, 212, 0.28)';
-  const glassY = topY + Math.max(2, Math.round(h * 0.12));
-  const glassH = Math.max(3, Math.round(h * 0.68));
-  ctx.fillRect(left + Math.round(w * 0.08), glassY, Math.round(w * 0.74), glassH);
+  if (tDetail > 0.04) {
+    ctx.fillStyle = fogFactor > 0.35
+      ? blendDetail(postCol, neonTrim, 0.35)
+      : 'rgba(0, 245, 212, 0.28)';
+    const glassY = topY + Math.max(2, Math.round(h * 0.12));
+    const glassH = Math.max(3, Math.round(h * 0.68));
+    ctx.fillRect(left + Math.round(w * 0.08), glassY, Math.round(w * 0.74), glassH);
+  }
 
   const roofH = Math.max(2, Math.round(h * 0.1));
   ctx.fillStyle = roofCol;
@@ -2896,14 +2749,21 @@ function drawBusStop(
   ctx.fillStyle = neonTrim;
   ctx.fillRect(left, topY + Math.max(1, Math.round(roofH * 0.7)), Math.round(w * 0.88), 1);
 
-  ctx.fillStyle = blendDetail(postCol, fogColor('#0077b6', fogFactor, true), tDetail);
-  const benchY = y - Math.max(2, Math.round(h * 0.35));
-  ctx.fillRect(left + Math.round(w * 0.15), benchY, Math.round(w * 0.5), Math.max(1, Math.round(h * 0.08)));
-
   const poleX = side < 0 ? left + Math.round(w * 0.08) : left + Math.round(w * 0.92);
   const poleW = Math.max(1, Math.round(w * 0.04));
   ctx.fillStyle = postCol;
   ctx.fillRect(poleX, topY + Math.round(h * 0.1), poleW, Math.round(h * 0.9));
+
+  const discR = Math.max(2, Math.round(w * 0.08));
+  const discY = topY + Math.round(h * 0.1);
+  ctx.fillStyle = fogColor('#00f5d4', fogFactor, true);
+  ctx.fillRect(poleX - discR + Math.floor(poleW * 0.5), discY - discR, discR * 2, discR * 2);
+
+  if (tDetail <= 0.04) return;
+
+  ctx.fillStyle = blendDetail(postCol, fogColor('#0077b6', fogFactor, true), tDetail);
+  const benchY = y - Math.max(2, Math.round(h * 0.35));
+  ctx.fillRect(left + Math.round(w * 0.15), benchY, Math.round(w * 0.5), Math.max(1, Math.round(h * 0.08)));
 
   const boardW = Math.max(3, Math.round(w * 0.18));
   const boardH = Math.max(4, Math.round(h * 0.3));
@@ -2918,11 +2778,6 @@ function drawBusStop(
     ctx.fillRect(boardX + 1, boardY + 2, boardW - 2, 1);
     ctx.fillRect(boardX + 1, boardY + 4, boardW - 2, 1);
   }
-
-  const discR = Math.max(2, Math.round(w * 0.08));
-  const discY = topY + Math.round(h * 0.1);
-  ctx.fillStyle = fogColor('#00f5d4', fogFactor, true);
-  ctx.fillRect(poleX - discR + Math.floor(poleW * 0.5), discY - discR, discR * 2, discR * 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -2949,18 +2804,6 @@ function drawCanopy(
   const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
   const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
 
-  if (tDetail <= 0.04) {
-    const roofH = Math.max(3, Math.round(h * 0.22));
-    ctx.fillStyle = roofBodyCol;
-    ctx.fillRect(left, topY, w, roofH);
-    ctx.fillStyle = neonCol;
-    ctx.fillRect(left, topY, w, Math.max(1, Math.round(roofH * 0.45)));
-    ctx.fillStyle = postCol;
-    ctx.fillRect(left + Math.round(w * 0.12), topY + roofH, Math.max(1, Math.round(w * 0.05)), h - roofH);
-    ctx.fillRect(left + Math.round(w * 0.83), topY + roofH, Math.max(1, Math.round(w * 0.05)), h - roofH);
-    return;
-  }
-
   if (tDetail > 0.45 && fogFactor < 0.5) {
     ctx.fillStyle = 'rgba(255, 255, 240, 0.18)';
     ctx.fillRect(left, y - 2, w, Math.max(2, Math.round(h * 0.14)));
@@ -2970,7 +2813,9 @@ function drawCanopy(
   const postW = Math.max(1, Math.round(w * 0.03));
   ctx.fillStyle = postCol;
   ctx.fillRect(left + Math.round(w * 0.08), topY + roofH, postW, h - roofH);
-  ctx.fillRect(left + Math.round(w * 0.5) - Math.floor(postW * 0.5), topY + roofH, postW, h - roofH);
+  if (tDetail > 0.04) {
+    ctx.fillRect(left + Math.round(w * 0.5) - Math.floor(postW * 0.5), topY + roofH, postW, h - roofH);
+  }
   ctx.fillRect(left + Math.round(w * 0.92) - postW, topY + roofH, postW, h - roofH);
 
   ctx.fillStyle = roofBodyCol;
@@ -2979,8 +2824,10 @@ function drawCanopy(
   ctx.fillStyle = neonCol;
   ctx.fillRect(left, topY, w, Math.max(1, Math.round(roofH * 0.35)));
 
-  ctx.fillStyle = blendDetail(roofBodyCol, fogColor('#ffffff', fogFactor, true), tDetail);
-  ctx.fillRect(left + Math.round(w * 0.06), topY + roofH - 1, Math.round(w * 0.88), 1);
+  if (tDetail > 0.04) {
+    ctx.fillStyle = blendDetail(roofBodyCol, fogColor('#ffffff', fogFactor, true), tDetail);
+    ctx.fillRect(left + Math.round(w * 0.06), topY + roofH - 1, Math.round(w * 0.88), 1);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3005,14 +2852,6 @@ function drawTorii(
   const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
   const pillarW = Math.max(1, Math.round(w * 0.08));
 
-  if (tDetail <= 0.04) {
-    ctx.fillStyle = vermilion;
-    ctx.fillRect(left, topY, w, Math.max(2, Math.round(h * 0.14)));
-    ctx.fillRect(left + Math.round(w * 0.18), topY + 1, pillarW, h - 1);
-    ctx.fillRect(left + Math.round(w * 0.82) - pillarW, topY + 1, pillarW, h - 1);
-    return;
-  }
-
   if (tDetail > 0.45 && fogFactor < 0.5) {
     ctx.fillStyle = 'rgba(8, 2, 20, 0.45)';
     ctx.fillRect(left, y - 1, w, Math.max(2, Math.round(h * 0.08)));
@@ -3022,13 +2861,15 @@ function drawTorii(
   const p2X = left + Math.round(w * 0.82) - pillarW;
 
   const baseH = Math.max(2, Math.round(h * 0.06));
-  ctx.fillStyle = blendDetail(vermilion, fogColor('#0e0a18', fogFactor, false), tDetail);
-  ctx.fillRect(p1X - 1, y - baseH, pillarW + 2, baseH);
-  ctx.fillRect(p2X - 1, y - baseH, pillarW + 2, baseH);
+  if (tDetail > 0.04) {
+    ctx.fillStyle = blendDetail(vermilion, fogColor('#0e0a18', fogFactor, false), tDetail);
+    ctx.fillRect(p1X - 1, y - baseH, pillarW + 2, baseH);
+    ctx.fillRect(p2X - 1, y - baseH, pillarW + 2, baseH);
+  }
 
   ctx.fillStyle = vermilion;
-  ctx.fillRect(p1X, topY + Math.round(h * 0.1), pillarW, h - baseH - Math.round(h * 0.1));
-  ctx.fillRect(p2X, topY + Math.round(h * 0.1), pillarW, h - baseH - Math.round(h * 0.1));
+  ctx.fillRect(p1X, topY + Math.round(h * 0.1), pillarW, h - (tDetail > 0.04 ? baseH : 0) - Math.round(h * 0.1));
+  ctx.fillRect(p2X, topY + Math.round(h * 0.1), pillarW, h - (tDetail > 0.04 ? baseH : 0) - Math.round(h * 0.1));
 
   const nukiY = topY + Math.round(h * 0.24);
   const nukiH = Math.max(1, Math.round(h * 0.06));
@@ -3039,8 +2880,10 @@ function drawTorii(
   ctx.fillStyle = vermilion;
   ctx.fillRect(left, topY, w, lintelH);
 
-  ctx.fillStyle = blendDetail(vermilion, fogColor('#100c1c', fogFactor, false), tDetail);
-  ctx.fillRect(left - 1, topY - 1, w + 2, Math.max(1, Math.round(lintelH * 0.35)));
+  if (tDetail > 0.04) {
+    ctx.fillStyle = blendDetail(vermilion, fogColor('#100c1c', fogFactor, false), tDetail);
+    ctx.fillRect(left - 1, topY - 1, w + 2, Math.max(1, Math.round(lintelH * 0.35)));
+  }
 
   if (w >= 12 && tDetail > 0.35) {
     const gakW = Math.max(2, Math.round(w * 0.06));
@@ -3073,27 +2916,14 @@ function drawToro(
   const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
   const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
 
-  if (tDetail <= 0.04) {
-    ctx.fillStyle = stoneMed;
-    ctx.fillRect(left, y - h, w, h);
-    ctx.fillStyle = fogColor('#ffbe0b', fogFactor, true);
-    ctx.fillRect(
-      left + Math.floor(w * 0.25),
-      y - Math.round(h * 0.72),
-      Math.max(1, Math.round(w * 0.5)),
-      Math.max(1, Math.round(h * 0.22)),
-    );
-    return;
-  }
-
   if (w >= 4 && tDetail > 0.45 && fogFactor < 0.5) {
     ctx.fillStyle = 'rgba(255, 190, 11, 0.22)';
     ctx.fillRect(left - 2, y - 1, w + 4, Math.max(2, Math.round(h * 0.09)));
   }
 
   const baseH = Math.max(1, Math.round(h * 0.12));
-  ctx.fillStyle = stoneDark;
-  ctx.fillRect(left + 1, y - baseH, w - 2, baseH);
+  ctx.fillStyle = blendDetail(stoneMed, stoneDark, tDetail);
+  ctx.fillRect(left + 1, y - baseH, Math.max(1, w - 2), baseH);
 
   const postW = Math.max(1, Math.round(w * 0.35));
   const postH = Math.max(2, Math.round(h * 0.34));
@@ -3102,7 +2932,7 @@ function drawToro(
 
   const midH = Math.max(1, Math.round(h * 0.08));
   const midY = y - baseH - postH - midH;
-  ctx.fillStyle = stoneLight;
+  ctx.fillStyle = blendDetail(stoneMed, stoneLight, tDetail);
   ctx.fillRect(left, midY, w, midH);
 
   const fireH = Math.max(2, Math.round(h * 0.2));
@@ -3110,17 +2940,17 @@ function drawToro(
   const fireY = midY - fireH;
   const fireX = Math.round(left + (w - fireW) * 0.5);
 
-  ctx.fillStyle = stoneDark;
+  ctx.fillStyle = blendDetail(stoneMed, stoneDark, tDetail);
   ctx.fillRect(fireX, fireY, fireW, fireH);
 
-  ctx.fillStyle = fogColor('#ffe066', fogFactor, true);
+  ctx.fillStyle = blendDetail(fogColor('#ffbe0b', fogFactor, true), fogColor('#ffe066', fogFactor, true), tDetail);
   ctx.fillRect(fireX + 1, fireY + 1, Math.max(1, fireW - 2), Math.max(1, fireH - 2));
 
   const roofH = Math.max(2, Math.round(h * 0.16));
   const roofY = fireY - roofH;
-  ctx.fillStyle = stoneLight;
+  ctx.fillStyle = blendDetail(stoneMed, stoneLight, tDetail);
   ctx.fillRect(left - 1, roofY + Math.round(roofH * 0.5), w + 2, Math.round(roofH * 0.5));
-  ctx.fillRect(left + 1, roofY, w - 2, Math.round(roofH * 0.5));
+  ctx.fillRect(left + 1, roofY, Math.max(1, w - 2), Math.round(roofH * 0.5));
 
   const hojuSize = Math.max(1, Math.round(w * 0.25));
   ctx.fillStyle = stoneMed;
@@ -3202,9 +3032,6 @@ export function drawProp(
   }
 
   switch (kind) {
-    case 'jihanki':
-      drawJihanki(ctx, x, y, ppu, variant, fogFactor);
-      break;
     case 'phonebooth':
       drawPhonebooth(ctx, x, y, ppu, fogFactor);
       break;
