@@ -112,7 +112,7 @@ export function blendDetail(baseHex: string, detailHex: string, t: number): stri
   }
   let inner = detailBlendCache.get(baseHex);
   if (!inner) {
-    if (detailBlendCache.size >= 256) {
+    if (detailBlendCache.size >= 2048) {
       const oldestKey = detailBlendCache.keys().next().value;
       if (oldestKey !== undefined) detailBlendCache.delete(oldestKey);
     }
@@ -261,41 +261,50 @@ function drawPalm(
   const bandCol = blendDetail(trunkColor, trunkBandColor, tNear);
   const hiCol = blendDetail(trunkColor, trunkLightColor, tNear);
 
-  for (let r = 0; r < rings; r++) {
-    const t0 = r / rings;
-    const t1 = (r + 1) / rings;
-    const x0 = x + lean * (t0 * t0);
-    const y0 = y - h * t0;
-    const w0 = Math.max(1, trunkW * (1.15 - t0 * 0.42));
+  if (trunkW < 1.5) {
+    // Fast 2-rect curved trunk for distant palms (zero beginPath/fill GPU path overhead)
+    const midY = Math.round(y - h * 0.5);
+    const midX = Math.round(x + lean * 0.25);
+    ctx.fillStyle = trunkColor;
+    ctx.fillRect(Math.round(x - 0.5), midY, 1, Math.max(2, Math.round(h * 0.5)));
+    ctx.fillRect(Math.round(midX - 0.5), Math.round(topY), 1, Math.max(2, Math.round(midY - topY)));
+  } else {
+    for (let r = 0; r < rings; r++) {
+      const t0 = r / rings;
+      const t1 = (r + 1) / rings;
+      const x0 = x + lean * (t0 * t0);
+      const y0 = y - h * t0;
+      const w0 = Math.max(1, trunkW * (1.15 - t0 * 0.42));
 
-    const x1 = x + lean * (t1 * t1);
-    const y1 = y - h * t1;
-    const w1 = Math.max(1, trunkW * (1.15 - t1 * 0.42));
+      const x1 = x + lean * (t1 * t1);
+      const y1 = y - h * t1;
+      const w1 = Math.max(1, trunkW * (1.15 - t1 * 0.42));
 
-    // Outer trunk segment
-    ctx.fillStyle = isAtmospheric ? trunkColor : r % 2 === 0 ? trunkColor : bandCol;
-    ctx.beginPath();
-    ctx.moveTo(x0 - w0 * 0.5, y0);
-    ctx.lineTo(x1 - w1 * 0.5, y1);
-    ctx.lineTo(x1 + w1 * 0.5, y1);
-    ctx.lineTo(x0 + w0 * 0.5, y0);
-    ctx.closePath();
-    ctx.fill();
-
-    // Highlight ridge along inner or outer curve (progressive)
-    if (tNear > 0.04 && !isAtmospheric && (w0 >= 3.5 || w1 >= 3.5)) {
-      ctx.fillStyle = hiCol;
-      const hiW0 = Math.max(1, w0 * 0.32);
-      const hiW1 = Math.max(1, w1 * 0.32);
-      const hiX0 = side < 0 ? x0 + w0 * 0.15 : x0 - w0 * 0.47;
-      const hiX1 = side < 0 ? x1 + w1 * 0.15 : x1 - w1 * 0.47;
+      // Outer trunk segment
+      ctx.fillStyle = isAtmospheric ? trunkColor : r % 2 === 0 ? trunkColor : bandCol;
       ctx.beginPath();
-      ctx.moveTo(hiX0, y0);
-      ctx.lineTo(hiX1, y1);
-      ctx.lineTo(hiX1 + hiW1, y1);
-      ctx.lineTo(hiX0 + hiW0, y0);
+      ctx.moveTo(x0 - w0 * 0.5, y0);
+      ctx.lineTo(x1 - w1 * 0.5, y1);
+      ctx.lineTo(x1 + w1 * 0.5, y1);
+      ctx.lineTo(x0 + w0 * 0.5, y0);
       ctx.closePath();
       ctx.fill();
+
+      // Highlight ridge along inner or outer curve (progressive)
+      if (tNear > 0.04 && !isAtmospheric && (w0 >= 3.5 || w1 >= 3.5)) {
+        ctx.fillStyle = hiCol;
+        const hiW0 = Math.max(1, w0 * 0.32);
+        const hiW1 = Math.max(1, w1 * 0.32);
+        const hiX0 = side < 0 ? x0 + w0 * 0.15 : x0 - w0 * 0.47;
+        const hiX1 = side < 0 ? x1 + w1 * 0.15 : x1 - w1 * 0.47;
+        ctx.beginPath();
+        ctx.moveTo(hiX0, y0);
+        ctx.lineTo(hiX1, y1);
+        ctx.lineTo(hiX1 + hiW1, y1);
+        ctx.lineTo(hiX0 + hiW0, y0);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
   }
 
@@ -2733,10 +2742,11 @@ function drawBusStop(
   ctx.fillRect(left + Math.round(w * 0.08), topY, postW, h);
   ctx.fillRect(left + Math.round(w * 0.82) - postW, topY, postW, h);
 
+  const glassFill = fogFactor > 0.35
+    ? blendDetail(postCol, neonTrim, 0.35 * tDetail)
+    : blendDetail(postCol, neonTrim, 0.28 * tDetail);
   if (tDetail > 0.04) {
-    ctx.fillStyle = fogFactor > 0.35
-      ? blendDetail(postCol, neonTrim, 0.35)
-      : 'rgba(0, 245, 212, 0.28)';
+    ctx.fillStyle = fogFactor > 0.35 ? glassFill : tDetail >= 0.96 ? 'rgba(0, 245, 212, 0.28)' : glassFill;
     const glassY = topY + Math.max(2, Math.round(h * 0.12));
     const glassH = Math.max(3, Math.round(h * 0.68));
     ctx.fillRect(left + Math.round(w * 0.08), glassY, Math.round(w * 0.74), glassH);
@@ -2813,9 +2823,7 @@ function drawCanopy(
   const postW = Math.max(1, Math.round(w * 0.03));
   ctx.fillStyle = postCol;
   ctx.fillRect(left + Math.round(w * 0.08), topY + roofH, postW, h - roofH);
-  if (tDetail > 0.04) {
-    ctx.fillRect(left + Math.round(w * 0.5) - Math.floor(postW * 0.5), topY + roofH, postW, h - roofH);
-  }
+  ctx.fillRect(left + Math.round(w * 0.5) - Math.floor(postW * 0.5), topY + roofH, postW, h - roofH);
   ctx.fillRect(left + Math.round(w * 0.92) - postW, topY + roofH, postW, h - roofH);
 
   ctx.fillStyle = roofBodyCol;

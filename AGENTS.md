@@ -76,7 +76,7 @@ This is a **driving game** (emotional fantasy and flow state), not a hardcore ra
 │   │   ├── RoadSegment.ts     # Segment types (curve, y-elevation, stripe, sprites[])
 │   │   ├── RoadProjection.ts  # 3D-to-2D camera projection & easing helpers
 │   │   ├── RoadRenderer.ts    # Two-pass projection + Painter's Algorithm renderer
-│   │   ├── RoadsideProps.ts   # Procedural roadside props (palms, lamps, signs, bridges, jihanki)
+│   │   ├── RoadsideProps.ts   # Procedural roadside props (palms, lamps, signs, bridges)
 │   │   ├── TrackBuilder.ts    # Declarative builders for straight, hill, curve, fork
 │   │   ├── RoadChunks.ts      # Hand-authored bar-length road "chunks" tagged by energy/role
 │   │   └── SongRoadGenerator.ts # BeatMap + seed -> chunk sequence -> RoadSegment[]

@@ -89,13 +89,6 @@ const assets = [
     drawCode: `drawProp(ctx, 'gantry', 300, 460, 0.068, 1, 0, 0);`
   },
   {
-    id: 'jihanki',
-    name: 'Japanese Vending Machine (Jihanki)',
-    category: 'Arredo Notturno',
-    filename: 'asset_jihanki.png',
-    drawCode: `drawProp(ctx, 'jihanki', 300, 470, 0.155, 1, 0, 0);`
-  },
-  {
     id: 'phonebooth',
     name: 'Koushuu Denwa (Japanese Public Phone Booth)',
     category: 'Arredo Notturno',

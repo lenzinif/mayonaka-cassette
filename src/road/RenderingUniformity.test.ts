@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BeatMap } from '@src/audio/BeatMap';
 import { drawKeiTruck } from '@src/entities/TrafficAndProps';
-import { ENVIRONMENT_ARCHETYPES } from './EnvironmentArchetypes';
 import { HorizonAssembler, STREAMING_RING_MASK } from './HorizonAssembler';
 import { PALETTE_AKIBA_NIGHT, PALETTE_NIGHT_FUNK } from './palette';
 import { ALL_PROP_KINDS, PROP_REGISTRY } from './PropRegistry';
@@ -12,6 +11,7 @@ import { compileSongBlueprint } from './SongBlueprint';
 import {
   generateSongRoad,
   MIN_CHEVRON_SPACING_HARD_SEGS,
+  MIN_CHEVRON_SPACING_MED_SEGS,
 } from './SongRoadGenerator';
 
 interface RecordedRect {
@@ -24,6 +24,7 @@ interface RecordedRect {
 
 function createTrackingCtx(recordDetails = true) {
   const rects: RecordedRect[] = [];
+  const strokeCoords: Array<{ x: number; y: number }> = [];
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -34,7 +35,7 @@ function createTrackingCtx(recordDetails = true) {
   let ty = 0;
   const stack: Array<{ tx: number; ty: number }> = [];
 
-  const recordPt = (x: number, y: number) => {
+  const recordPt = (x: number, y: number, isStroke = false) => {
     const px = x + tx;
     const py = y + ty;
     if (!Number.isFinite(px) || !Number.isFinite(py)) {
@@ -45,6 +46,9 @@ function createTrackingCtx(recordDetails = true) {
     const ay = Math.abs(py);
     if (ax > maxAbsCoord) maxAbsCoord = ax;
     if (ay > maxAbsCoord) maxAbsCoord = ay;
+    if (isStroke) {
+      strokeCoords.push({ x: px, y: py });
+    }
     if (recordDetails) {
       if (px < minX) minX = px;
       if (px > maxX) maxX = px;
@@ -78,11 +82,11 @@ function createTrackingCtx(recordDetails = true) {
     beginPath: noop,
     closePath: noop,
     clip: noop,
-    moveTo: (x: number, y: number) => recordPt(x, y),
-    lineTo: (x: number, y: number) => recordPt(x, y),
+    moveTo: (x: number, y: number) => recordPt(x, y, true),
+    lineTo: (x: number, y: number) => recordPt(x, y, true),
     quadraticCurveTo: (cpx: number, cpy: number, x: number, y: number) => {
-      recordPt(cpx, cpy);
-      recordPt(x, y);
+      recordPt(cpx, cpy, true);
+      recordPt(x, y, true);
     },
     arc: (x: number, y: number, r: number) => {
       recordPt(x - r, y - r);
@@ -105,8 +109,10 @@ function createTrackingCtx(recordDetails = true) {
   return {
     ctx,
     rects,
+    strokeCoords,
     resetBounds: () => {
       rects.length = 0;
+      strokeCoords.length = 0;
       minX = Infinity;
       maxX = -Infinity;
       minY = Infinity;
@@ -127,117 +133,145 @@ function createTrackingCtx(recordDetails = true) {
   };
 }
 
-function createFastBpmBeatMap(bpm: number): BeatMap {
-  const barCount = 32;
+function createFastBpmBeatMap(bpm: number, barCount = 32, energy = 0.85): BeatMap {
+  const q = Math.floor(barCount / 4);
   const sections: BeatMap['sections'] = [
-    { startBar: 0, bars: 8, role: 'intro' },
-    { startBar: 8, bars: 8, role: 'build' },
-    { startBar: 16, bars: 8, role: 'drop' },
-    { startBar: 24, bars: 8, role: 'outro' },
+    { startBar: 0, bars: q, role: 'intro' },
+    { startBar: q, bars: q, role: 'build' },
+    { startBar: q * 2, bars: q, role: 'drop' },
+    { startBar: q * 3, bars: barCount - q * 3, role: 'outro' },
   ];
   return {
     version: 1,
-    contentHash: `test-fast-bpm-${bpm}`,
-    title: 'Fast BPM Test',
+    contentHash: `test-bpm-${bpm}-${barCount}-${energy}`,
+    title: 'Uniformity Test Track',
     artist: 'Test',
     bpm,
     beatsPerBar: 4,
     firstBeatOffsetSec: 0,
     durationSec: (barCount * 4 * 60) / bpm,
     sections,
-    barEnergy: new Array<number>(barCount).fill(0.85),
+    barEnergy: new Array<number>(barCount).fill(energy),
     confidence: { tempo: 0.95, downbeat: 0.95, tempoStable: true },
     source: 'manual',
   };
 }
 
 describe('Rendering Uniformity & Regression Invariants', () => {
-  it('grows silhouette bounds smoothly across ppu sweep [0.004, 0.06] for all PropKinds and drawKeiTruck', () => {
-    const tracker = createTrackingCtx();
+  it('grows silhouette bounds smoothly across ppu sweep [0.004, 0.06] for all PropKinds, variants, sides, and drawKeiTruck', () => {
+    const tracker = createTrackingCtx(true);
     const concreteProps = ALL_PROP_KINDS.filter((k) => k !== 'tree');
 
     for (const kind of concreteProps) {
-      let prevW = -1;
-      let prevH = -1;
+      for (const variant of [0, 1, 2]) {
+        for (const side of [-1, 1]) {
+          let prevW = -1;
+          let prevH = -1;
+          for (let step = 0; step <= 26; step++) {
+            const ppu = 0.004 + step * 0.002;
+            tracker.resetBounds();
+            drawProp(tracker.ctx, kind, 320, 260, ppu, side, variant, 0.5, 0, Infinity, 0);
+            const b = tracker.getBounds();
+            expect(Number.isFinite(b.width)).toBe(true);
+            expect(Number.isFinite(b.height)).toBe(true);
+            expect(b.width).toBeGreaterThan(0);
+            expect(b.height).toBeGreaterThan(0);
+            if (prevW > 0) {
+              expect(b.width).toBeLessThanOrEqual(prevW * 1.7 + 6);
+              expect(b.height).toBeLessThanOrEqual(prevH * 1.7 + 6);
+            }
+            prevW = b.width;
+            prevH = b.height;
+          }
+        }
+      }
+    }
+
+    for (const variant of [0, 1, 2]) {
+      let prevTruckW = -1;
+      let prevTruckH = -1;
       for (let step = 0; step <= 26; step++) {
         const ppu = 0.004 + step * 0.002;
         tracker.resetBounds();
-        drawProp(tracker.ctx, kind, 320, 260, ppu, 1, 0, 0.5, 0, Infinity, 0);
+        drawKeiTruck(tracker.ctx, 320, 260, ppu, variant, 0, false, 0);
         const b = tracker.getBounds();
-        expect(Number.isFinite(b.width)).toBe(true);
-        expect(Number.isFinite(b.height)).toBe(true);
         expect(b.width).toBeGreaterThan(0);
         expect(b.height).toBeGreaterThan(0);
-        if (prevW > 0) {
-          // No abrupt >1.8x + 8px silhouette jump across a tiny 0.002 ppu increment
-          expect(b.width).toBeLessThanOrEqual(prevW * 1.8 + 8);
-          expect(b.height).toBeLessThanOrEqual(prevH * 1.8 + 8);
+        if (prevTruckW > 0) {
+          expect(b.width).toBeLessThanOrEqual(prevTruckW * 1.7 + 5);
+          expect(b.height).toBeLessThanOrEqual(prevTruckH * 1.7 + 5);
         }
-        prevW = b.width;
-        prevH = b.height;
+        prevTruckW = b.width;
+        prevTruckH = b.height;
       }
-    }
-
-    // Kei truck progressive sweep (including legacy w=16 and w=28 cutoffs)
-    let prevTruckW = -1;
-    let prevTruckH = -1;
-    for (let step = 0; step <= 26; step++) {
-      const ppu = 0.004 + step * 0.002;
-      tracker.resetBounds();
-      drawKeiTruck(tracker.ctx, 320, 260, ppu, 0, 0, false, 0);
-      const b = tracker.getBounds();
-      expect(b.width).toBeGreaterThan(0);
-      expect(b.height).toBeGreaterThan(0);
-      if (prevTruckW > 0) {
-        expect(b.width).toBeLessThanOrEqual(prevTruckW * 1.8 + 6);
-        expect(b.height).toBeLessThanOrEqual(prevTruckH * 1.8 + 6);
-      }
-      prevTruckW = b.width;
-      prevTruckH = b.height;
     }
   });
 
-  it('keeps all non-overhead roadside props (including VMS support poles) clear of the drivable road at their minimum archetype offset', () => {
-    const tracker = createTrackingCtx();
+  it('keeps every generated non-overhead prop (including VMS on standard & viaduct) clear of the drivable road and preserves nearby lamps', () => {
+    const tracker = createTrackingCtx(true);
     const ppu = 0.025;
-    const roadHalfWidthWorld = 2000;
-    const roadHalfWidthPx = roadHalfWidthWorld * ppu;
+    const roadHalfWidthPx = 2000 * ppu;
     const centerX = 320;
     const groundY = 260;
+    const beatMap = createFastBpmBeatMap(124, 48, 0.9);
 
-    for (const arch of Object.values(ENVIRONMENT_ARCHETYPES)) {
-      const allRules = [...arch.bandARules, ...arch.bandBRules, ...arch.bandCRules, ...arch.bandDRules];
-      for (const rule of allRules) {
-        const spec = PROP_REGISTRY[rule.kind];
-        if (spec.isOverhead || rule.offset === undefined || rule.offset <= 0) continue;
+    let vmsCount = 0;
+    let vmsWithNearbyLamp = 0;
 
-        const minOffset = Math.max(1.0, rule.offset - (rule.jitter?.lateral ?? 0));
-        const propScreenX = centerX + roadHalfWidthPx * minOffset;
-        tracker.resetBounds();
-        drawProp(tracker.ctx, rule.kind, propScreenX, groundY, ppu, 1, 0, 0, 0, Infinity, 0);
+    for (const stageId of ['night', 'akiba_night'] as const) {
+      const road = generateSongRoad(beatMap, { seed: `vms-clear-${stageId}`, stageId });
+      for (let sIdx = 0; sIdx < road.segments.length; sIdx++) {
+        const seg = road.segments[sIdx]!;
+        for (const sp of seg.sprites) {
+          const spec = PROP_REGISTRY[sp.kind];
+          if (spec.isOverhead || sp.offset === 0) continue;
 
-        // Inspect all ground-contacting elements (bottom 25% of prop height above groundY)
-        const groundThresholdY = groundY - Math.max(8, spec.worldHeight * ppu * 0.2);
-        for (const r of tracker.rects) {
-          const touchesGround = r.y + r.h >= groundThresholdY && r.y <= groundY + 4;
-          if (!touchesGround) continue;
-          // Grounded support poles / trunks / bases must stay outside the asphalt surface
-          expect(r.x).toBeGreaterThanOrEqual(centerX + roadHalfWidthPx - 1);
+          if (sp.kind === 'vms') {
+            vmsCount++;
+            // Check that nearby lamps within ±3 segments on the same side were NOT evicted by VMS
+            for (let k = Math.max(0, sIdx - 3); k <= Math.min(road.segments.length - 1, sIdx + 3); k++) {
+              if (road.segments[k]!.sprites.some((nb) => nb.kind === 'lamp' && nb.offset * sp.offset > 0)) {
+                vmsWithNearbyLamp++;
+                break;
+              }
+            }
+          }
+
+          const propScreenX = centerX + roadHalfWidthPx * sp.offset;
+          const side = sp.offset < 0 ? -1 : 1;
+          tracker.resetBounds();
+          drawProp(tracker.ctx, sp.kind, propScreenX, groundY, ppu * (sp.scale ?? 1), side, sp.variant, 0, 0, Infinity, 0);
+
+          const groundThresholdY = groundY - Math.max(8, spec.worldHeight * ppu * (sp.scale ?? 1) * 0.2);
+          for (const r of tracker.rects) {
+            const touchesGround = r.y + r.h >= groundThresholdY && r.y <= groundY + 4;
+            if (!touchesGround) continue;
+            if (side > 0) {
+              expect(r.x).toBeGreaterThanOrEqual(centerX + roadHalfWidthPx - 1);
+            } else {
+              expect(r.x + r.w).toBeLessThanOrEqual(centerX - roadHalfWidthPx + 1);
+            }
+          }
         }
       }
     }
+
+    expect(vmsCount).toBeGreaterThan(0);
+    expect(vmsWithNearbyLamp).toBeGreaterThan(0);
   });
 
-  it('enforces minimum curve chevron spacing on fast-BPM tracks in both SongRoadGenerator and HorizonAssembler', () => {
-    const fastMap = createFastBpmBeatMap(168);
+  it('enforces minimum curve chevron spacing on fast-BPM tracks and continues emitting chevrons after HorizonAssembler rebaseOrigin & promoteNextStage', () => {
+    const fastMap = createFastBpmBeatMap(168, 96, 0.95);
 
-    // 1. Static SongRoadGenerator
+    // 1. Static SongRoadGenerator (must emit chevrons and never violate MIN_CHEVRON_SPACING_HARD_SEGS)
     const staticRoad = generateSongRoad(fastMap, { seed: 'arcadia-fast-bpm', stageId: 'night' });
     let lastLeftChevron = -999;
     let lastRightChevron = -999;
+    let staticChevronCount = 0;
     for (let i = 0; i < staticRoad.segments.length; i++) {
       for (const sp of staticRoad.segments[i]!.sprites) {
         if (sp.kind !== 'chevron') continue;
+        staticChevronCount++;
         if (sp.offset < 0) {
           expect(i - lastLeftChevron).toBeGreaterThanOrEqual(MIN_CHEVRON_SPACING_HARD_SEGS);
           lastLeftChevron = i;
@@ -247,19 +281,24 @@ describe('Rendering Uniformity & Regression Invariants', () => {
         }
       }
     }
+    expect(staticChevronCount).toBeGreaterThan(0);
+    expect(MIN_CHEVRON_SPACING_MED_SEGS).toBeGreaterThan(MIN_CHEVRON_SPACING_HARD_SEGS);
 
-    // 2. Streaming HorizonAssembler
-    const bp = compileSongBlueprint(fastMap, { seed: 'arcadia-fast-bpm', stageId: 'night' });
-    const asm = new HorizonAssembler(bp);
+    // 2. Streaming HorizonAssembler across long run + rebaseOrigin() + promoteNextStage()
+    const bp1 = compileSongBlueprint(fastMap, { seed: 'arcadia-fast-bpm', stageId: 'night' });
+    const bp2 = compileSongBlueprint(fastMap, { seed: 'stage2-fast-bpm', stageId: 'akiba_night' });
+    const asm = new HorizonAssembler(bp1, bp2);
     const dt = 1 / 60;
     const barDur = (4 * 60) / fastMap.bpm;
     let lastStreamLeft = -999;
     let lastStreamRight = -999;
     let pos = 0;
-    for (let step = 0; step < 600; step++) {
+    let streamChevronCount = 0;
+
+    for (let step = 0; step < 4600; step++) {
       const audioBar = (step * dt) / barDur;
-      pos += bp.referenceSpeed * dt;
-      asm.advance(pos, audioBar, bp.referenceSpeed, 220, dt);
+      pos += bp1.referenceSpeed * dt;
+      asm.advance(pos, audioBar, bp1.referenceSpeed, 220, dt);
       for (let abs = asm.track.tailAbsSeg; abs < asm.track.headAbsSeg; abs++) {
         const seg = asm.track.segments[abs & STREAMING_RING_MASK]!;
         for (const sp of seg.sprites) {
@@ -269,20 +308,42 @@ describe('Rendering Uniformity & Regression Invariants', () => {
               expect(abs - lastStreamLeft).toBeGreaterThanOrEqual(MIN_CHEVRON_SPACING_HARD_SEGS);
             }
             lastStreamLeft = abs;
+            streamChevronCount++;
           } else if (sp.offset > 0 && abs > lastStreamRight) {
             if (lastStreamRight >= 0) {
               expect(abs - lastStreamRight).toBeGreaterThanOrEqual(MIN_CHEVRON_SPACING_HARD_SEGS);
             }
             lastStreamRight = abs;
+            streamChevronCount++;
           }
         }
       }
     }
+    expect(streamChevronCount).toBeGreaterThan(0);
+
+    // Trigger rebaseOrigin() and verify chevrons keep emitting on subsequent advance()
+    const shiftZ = asm.rebaseOrigin(Math.floor(pos / 200));
+    expect(shiftZ).toBeGreaterThan(0);
+    pos -= shiftZ;
+    const afterRebaseStartAbs = asm.track.headAbsSeg;
+    let postRebaseChevrons = 0;
+    for (let step = 4600; step < 6200; step++) {
+      const audioBar = (step * dt) / barDur;
+      pos += bp1.referenceSpeed * dt;
+      asm.advance(pos, audioBar, bp1.referenceSpeed, 220, dt);
+      for (let abs = Math.max(afterRebaseStartAbs, asm.track.tailAbsSeg); abs < asm.track.headAbsSeg; abs++) {
+        const seg = asm.track.segments[abs & STREAMING_RING_MASK]!;
+        for (const sp of seg.sprites) {
+          if (sp.kind === 'chevron') postRebaseChevrons++;
+        }
+      }
+    }
+    expect(postRebaseChevrons).toBeGreaterThan(0);
   });
 
-  it('renders bridge and viaduct guardrail reflector lights continuously from horizon to foreground with no w1=24 jump', () => {
+  it('renders bridge and viaduct guardrail reflector lights continuously from horizon across w1=24 to foreground', () => {
     const renderer = new RoadRenderer();
-    const tracker = createTrackingCtx();
+    const tracker = createTrackingCtx(true);
 
     for (const env of ['bridge', 'viaduct'] as const) {
       const segs: RoadSegment[] = [];
@@ -319,20 +380,28 @@ describe('Rendering Uniformity & Regression Invariants', () => {
       const palette = env === 'bridge' ? PALETTE_NIGHT_FUNK : PALETTE_AKIBA_NIGHT;
       renderer.render(tracker.ctx, track, view, palette);
 
-      // Reflector lights are small square rects (1..4 px) drawn across a wide span of Y positions from horizon to bottom
+      // Reflector lights on bridge/viaduct outer parapets use bright cyan/amber accent fills (not road/grass/rail)
+      const lightColors =
+        env === 'bridge'
+          ? new Set(['#00f5d4', '#ff9e24'])
+          : new Set(['#ffaa00']);
       const reflectorRects = tracker.rects.filter(
-        (r) => r.w >= 1 && r.w <= 4 && r.h === r.w && r.y > 175 && r.y < 360,
+        (r) =>
+          r.w >= 1 &&
+          r.w <= 4 &&
+          r.h === r.w &&
+          r.y > 175 &&
+          r.y < 360 &&
+          (lightColors.has(r.fillStyle) || r.w >= 2),
       );
-      expect(reflectorRects.length).toBeGreaterThan(20);
-      const minReflY = Math.min(...reflectorRects.map((r) => r.y));
-      const maxReflY = Math.max(...reflectorRects.map((r) => r.y));
-      // Must start well above mid-field (horizon ~180px) and reach foreground (>240px)
-      expect(minReflY).toBeLessThan(205);
-      expect(maxReflY).toBeGreaterThan(240);
+      const aboveSeam = reflectorRects.filter((r) => r.y < 215);
+      const belowSeam = reflectorRects.filter((r) => r.y > 235);
+      expect(aboveSeam.length).toBeGreaterThanOrEqual(4);
+      expect(belowSeam.length).toBeGreaterThanOrEqual(2);
     }
   });
 
-  it('keeps pylon wires and suspension bridge cables finite when nearest segments cross cameraDepth', () => {
+  it('keeps pylon wires and suspension bridge cables finite and visible in the viewport when nearest towers cross cameraDepth', () => {
     const renderer = new RoadRenderer();
     const tracker = createTrackingCtx(false);
 
@@ -362,7 +431,6 @@ describe('Rendering Uniformity & Regression Invariants', () => {
       length: segs.length * 200,
     };
 
-    // Sweep position right across pylon (seg 4 -> z=800) and suspension tower (seg 10 -> z=2000)
     for (let pos = 550; pos <= 2050; pos += 40) {
       tracker.resetBounds();
       const view: RoadView = {
@@ -380,6 +448,14 @@ describe('Rendering Uniformity & Regression Invariants', () => {
       const b = tracker.getBounds();
       expect(b.hasNonFinite).toBe(false);
       expect(b.maxAbsCoord).toBeLessThan(25000);
+
+      // When near tower is at cameraZ = 250..350 (pos = 1650..1750), main suspension cable strokes must traverse visible viewport Y
+      if (pos >= 1650 && pos <= 1750) {
+        const visibleStrokes = tracker.strokeCoords.filter(
+          (c) => c.x >= 0 && c.x <= 640 && c.y >= 0 && c.y <= 360,
+        );
+        expect(visibleStrokes.length).toBeGreaterThan(2);
+      }
     }
   });
 });

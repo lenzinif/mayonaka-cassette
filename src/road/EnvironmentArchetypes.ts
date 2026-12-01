@@ -130,7 +130,7 @@ export const ENVIRONMENT_ARCHETYPES: Readonly<Record<EnvironmentArchetypeId, Env
     bandARules: [
       { kind: 'lamp', placement: 'both', everyBeats: 'cadence', band: 'A', offset: 1.22, rhythmic: true },
       { kind: 'gantry', placement: 'both', everyBeats: 16, band: 'A', offset: 0, rhythmic: true },
-      { kind: 'vms', placement: 'right', everyBeats: 16, band: 'A', offset: 1.85, rhythmic: true, roles: ['build', 'groove', 'drop'] },
+      { kind: 'vms', placement: 'right', everyBeats: 16, band: 'B', offset: 1.98, rhythmic: true, roles: ['build', 'groove', 'drop'] },
       { kind: 'overpass', placement: 'both', everyBeats: 24, band: 'A', offset: 0, rhythmic: true, roles: ['groove', 'drop', 'breakdown'] },
     ],
     bandBRules: [

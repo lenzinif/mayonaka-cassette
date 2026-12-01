@@ -1036,7 +1036,7 @@ export function drawKeiTruck(
 
   // 2. Rear tires & mudflaps (always part of base truck silhouette)
   const tireW = Math.max(2, Math.round(w * 0.2));
-  const tireH = Math.max(2, Math.round(h * 0.23));
+  const tireH = Math.max(1, Math.round(h * 0.23));
   const leftTireX = ox + Math.round(-halfW * 0.94);
   const rightTireX = ox + Math.round(halfW * 0.94 - tireW);
   ctx.fillStyle = '#12091f';
@@ -1089,10 +1089,12 @@ export function drawKeiTruck(
   }
 
   // 4. Variant-specific pixel-art cargo in the flatbed
+  const bedH = Math.max(1, Math.round(h * 0.34));
+  const bedY = oy - Math.round(tireH * 0.75 + bedH);
   const cargoW = Math.max(3, Math.round(w * 0.82));
   const cargoH = Math.max(1, Math.round(h * 0.27));
   const cargoX = ox - Math.round(cargoW * 0.5);
-  const cargoY = oy - Math.round(h * 0.65);
+  const cargoY = Math.min(bedY - cargoH, oy - Math.round(h * 0.65));
   ctx.fillStyle = cargoColor;
   ctx.fillRect(cargoX, cargoY, cargoW, cargoH);
 
@@ -1124,8 +1126,6 @@ export function drawKeiTruck(
   }
 
   // 5. Flatbed corrugated tailgate & side latches
-  const bedH = Math.max(1, Math.round(h * 0.34));
-  const bedY = oy - Math.round(tireH * 0.75 + bedH);
   ctx.fillStyle = bedColor;
   ctx.fillRect(ox - halfW, bedY, w, bedH);
 

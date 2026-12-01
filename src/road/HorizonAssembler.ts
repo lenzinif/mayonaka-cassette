@@ -110,7 +110,7 @@ const BRIDGE_STREAM_RULES: readonly ArchetypePropRule[] = [
 const VIADUCT_STREAM_RULES: readonly ArchetypePropRule[] = [
   { kind: 'lamp', placement: 'both', everyBeats: 2, band: 'A', offset: 1.18, rhythmic: true },
   { kind: 'gantry', placement: 'both', everyBeats: 16, band: 'A', offset: 0, rhythmic: true },
-  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'A', offset: 1.32, rhythmic: true },
+  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'B', offset: 1.98, rhythmic: true },
   { kind: 'building', placement: 'both', everyBeats: 4, band: 'D', offset: 8.2, jitter: { lateral: 1.4, beats: 0.8 }, rhythmic: false, scaleJitter: 0.25 },
 ];
 
@@ -528,6 +528,7 @@ export class HorizonAssembler {
         pc.targetAbsSeg -= shiftSegs;
         if (pc.targetAbsSeg < 0) pc.active = false;
       }
+      this.lastEmittedChevronAbsSeg = Math.max(-999, this.lastEmittedChevronAbsSeg - shiftSegs);
     }
 
     this.stageChainEpoch++;
@@ -736,6 +737,7 @@ export class HorizonAssembler {
       pc.targetAbsSeg -= shiftSegs;
       if (pc.targetAbsSeg < 0) pc.active = false;
     }
+    this.lastEmittedChevronAbsSeg = Math.max(-999, this.lastEmittedChevronAbsSeg - shiftSegs);
 
     return shiftZ;
   }

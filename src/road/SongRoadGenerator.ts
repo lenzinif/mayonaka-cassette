@@ -210,7 +210,7 @@ export function computeTrackDna(beatMap: BeatMap): TrackDna {
  * 1. Track DNA & Blueprint (`computeTrackDna`)
  * 2. Pure Geometry Compiler (`${seed}:geometry`) — identical curves/elevations regardless of `stageId`
  * 3. Zone & Structure Planner (`${seed}:scenery:${stageId}`) — macro-region acts, elevated, tunnels
- * 4. Scenery & Landmark Dresser — archetype Band A/B/C/D props, jihanki, powerlines, vignettes
+ * 4. Scenery & Landmark Dresser — archetype Band A/B/C/D props, powerlines, vignettes
  */
 export function generateSongRoad(beatMap: BeatMap, options: SongRoadOptions = {}): SongTrack {
   const seed = options.seed ?? beatMap.contentHash;
@@ -1377,7 +1377,7 @@ const BRIDGE_RULES: readonly ArchetypePropRule[] = [
 const VIADUCT_RULES: readonly ArchetypePropRule[] = [
   { kind: 'lamp', placement: 'both', everyBeats: 2, band: 'A', offset: 1.18, rhythmic: true },
   { kind: 'gantry', placement: 'both', everyBeats: 16, band: 'A', offset: 0, rhythmic: true },
-  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'A', offset: 1.32, rhythmic: true },
+  { kind: 'vms', placement: 'right', everyBeats: 16, band: 'B', offset: 1.98, rhythmic: true },
   { kind: 'building', placement: 'both', everyBeats: 4, band: 'D', offset: 8.2, jitter: { lateral: 1.4, beats: 0.8 }, rhythmic: false, scaleJitter: 0.25 },
 ];
 

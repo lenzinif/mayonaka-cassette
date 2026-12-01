@@ -249,7 +249,7 @@ export function resolveSegmentPropOverlaps(
     let w = 0;
     for (let i = 0; i < sprites.length; i++) {
       const sp = sprites[i]!;
-      if (!isOverheadProp(sp.kind) && Math.abs(sp.offset) <= 1.85) {
+      if (!isOverheadProp(sp.kind) && (Math.abs(sp.offset) <= 1.85 || sp.kind === 'vms')) {
         continue;
       }
       sprites[w++] = sp;
@@ -293,7 +293,7 @@ export function resolveSegmentPropOverlaps(
           if (!nb) continue;
           for (let j = 0; j < nb.length; j++) {
             const other = nb[j]!;
-            if (!isOverheadProp(other.kind) && Math.abs(other.offset) <= 1.85) {
+            if (!isOverheadProp(other.kind) && (Math.abs(other.offset) <= 1.85 || other.kind === 'vms')) {
               removeSpriteAt(nb, j);
               j--;
             }
