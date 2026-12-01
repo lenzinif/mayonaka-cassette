@@ -47,7 +47,8 @@ This is a **driving game** (emotional fantasy and flow state), not a hardcore ra
 │   ├── DESIGN.md              # Mechanic specs & design decisions (source of truth for gameplay)
 │   ├── UI.md                  # Immutable UI, menus, HUD, animations & copywriting spec
 │   ├── ROADMAP.md             # Development roadmap and task checklists
-│   └── MECHANICS_POLISH_AUDIT.md # Gameplay & mechanics polish audit work packages
+│   ├── MECHANICS_POLISH_AUDIT.md # Gameplay & mechanics polish audit work packages
+│   └── handoffs/              # Active bug investigations & engineering handoffs (YYYY-MM-DD-<slug>.md)
 ├── public/
 │   ├── audio/                 # Companion BeatMap .json (audio uses procedural synth fallback or user files)
 │   └── sprites/               # Sprite sheets and SVG atlases
@@ -156,4 +157,24 @@ Every performance optimization or runtime bug investigation **must** follow an e
 6. **Mandatory Verification Gate & Honest Block Reporting:**
    - Before declaring any fix complete, run `npm run check` (`eslint .`, `vitest run`, `tsc --noEmit && vite build`) **and** re-verify live full-song 60 FPS telemetry (`sessionAvgFps >= 59`, `p95FrameMs <= 16.7 ms`, `pct60Fps >= 98%`) in the browser on a real corpus track (e.g. `city_night` / `barbarian` — never tunnel-heavy tracks like `Stellae`) after the final edit.
    - If the agent environment blocks running Node, builds, or the browser, stop immediately rather than shipping unverified optimizations, and report the exact commands the user needs to run locally.
+
+---
+
+## 6. Bug Reports & Investigation Handoffs (`docs/handoffs/`)
+
+Bug investigations, runtime anomalies, and non-trivial follow-up work that are not immediately fixed in the current turn **must** be recorded as repository-local handoff documents under `docs/handoffs/` rather than relying solely on external issue trackers:
+
+- **Why `docs/handoffs/` is canonical:**
+  - **Offline & Sandbox Accessible:** Coding agents operate inside a network-restricted sandbox and automatically read workspace files; in-repo handoffs require no external CLI auth (`gh`) or network calls.
+  - **Branch & Code Co-Versioning:** Findings travel directly with the `develop` / feature branch and stay synchronized with the exact code state.
+  - **Safe for Local Corpus Diagnostics:** Repro steps referencing gitignored `test-tracks/` files, query strings (`?track=...`), and local telemetry stay cleanly inside the repository.
+- **File Naming:** One markdown file per issue using `docs/handoffs/YYYY-MM-DD-<kebab-slug>.md` (e.g., `docs/handoffs/2026-12-01-cant-stop-loving-u-long-opening-curve.md`).
+- **Required Sections:**
+  1. **Metadata header:** `Status` (`Open` / `In Progress` / `Resolved`), `Date`, affected track/area, and affected source files.
+  2. **Symptom:** User-visible behavior or failure mode.
+  3. **Verified Root Cause:** Exact file paths, line numbers, symbol names, and mechanisms directly observed during diagnosis (never guessed).
+  4. **Reproduction & Observed Evidence:** Exact URLs, commands, or test cases plus measured telemetry/outputs.
+  5. **Candidate Fix Directions & Verification Criteria:** Concrete options and the exact checks (`npm run check`, corpus tests, live browser verification) required to close the handoff.
+- **Lifecycle:** When a fix lands in a PR to `develop`, either **delete the handoff file** in the same PR (keeping `docs/handoffs/` uncluttered, containing only active/open items) or mark it `Resolved` with the commit/PR reference if long-term architectural context is needed.
+
 
