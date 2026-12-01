@@ -228,6 +228,30 @@ function computeBlueprintHillScale(energy: number, hillEnergyScale: number): num
   return Math.max(0.5, Math.min(1.35, 1 + (energy - 0.5) * hillEnergyScale));
 }
 
+const MAX_SAME_SIGN_CURVE_SEGMENTS = 680; // ~2.1x default drawDistance (320); caps >=6-bar curves on slow BPM (<116)
+const OPENING_MAX_SAME_SIGN_CURVE_BARS = 3;
+
+export function maxSameSignCurveBars(chunk: RoadChunk): number {
+  let maxRun = 0;
+  let curRun = 0;
+  let curSign = 0;
+  for (let i = 0; i < chunk.maneuvers.length; i++) {
+    const m = chunk.maneuvers[i]!;
+    const sign = Math.sign(m.curve);
+    if (sign === 0) {
+      curRun = 0;
+      curSign = 0;
+    } else if (sign === curSign) {
+      curRun += m.bars;
+    } else {
+      curRun = m.bars;
+      curSign = sign;
+    }
+    if (curRun > maxRun) maxRun = curRun;
+  }
+  return maxRun;
+}
+
 function selectBlueprintChunk(
   rng: SeededRandom,
   catalog: readonly RoadChunk[],
@@ -242,12 +266,30 @@ function selectBlueprintChunk(
   requiresPostCrestReveal: boolean,
   chunkIsMuffled: boolean,
   isPreDropSection: boolean,
+  isOpeningChunk: boolean,
+  nominalSegmentsPerBar: number,
 ): RoadChunk {
   const rolePool = getChunksForRole(role, catalog);
   const pool = rolePool.length > 0 ? rolePool : catalog;
 
   const sizeMatches = pool.filter((c) => c.bars === preferredBars);
   let candidates = sizeMatches.length > 0 ? sizeMatches : pool;
+
+  if (isOpeningChunk) {
+    const openerSafe = candidates.filter(
+      (c) => c.role !== 'drop' && maxSameSignCurveBars(c) <= OPENING_MAX_SAME_SIGN_CURVE_BARS,
+    );
+    if (openerSafe.length > 0) {
+      candidates = openerSafe;
+    }
+  }
+
+  const horizonSafe = candidates.filter(
+    (c) => maxSameSignCurveBars(c) * nominalSegmentsPerBar <= MAX_SAME_SIGN_CURVE_SEGMENTS,
+  );
+  if (horizonSafe.length > 0) {
+    candidates = horizonSafe;
+  }
 
   if (chunkIsMuffled) {
     const tunnelSized = candidates.filter((c) => c.allowedStructures.includes('tunnel'));
@@ -441,7 +483,11 @@ export function compileSongBlueprint(
 
     while (barCursor < secEndBar) {
       const remainingBars = secEndBar - barCursor;
-      const chunkBars: 4 | 8 = remainingBars >= 8 ? (geoRng.bool(0.55) ? 8 : 4) : 4;
+      const isOpeningChunk = barCursor === 0;
+      const forceShortOpener =
+        isOpeningChunk && sec.role !== 'intro' && nominalSegmentsPerBar >= 116 && catalog.length > 1;
+      const chunkBars: 4 | 8 =
+        !forceShortOpener && remainingBars >= 8 ? (geoRng.bool(0.55) ? 8 : 4) : 4;
       const actualBars = Math.min(remainingBars, chunkBars);
       const isFinalChunkOfSection = barCursor + actualBars >= secEndBar;
       const chunkIsMuffled = isRangeMuffled(barCursor, barCursor + actualBars);
@@ -465,6 +511,8 @@ export function compileSongBlueprint(
         requiresPostCrestReveal,
         chunkIsMuffled,
         isPreDropSection,
+        isOpeningChunk,
+        nominalSegmentsPerBar,
       );
       recentChunkIds.push(chunk.id);
       if (recentChunkIds.length > 3) recentChunkIds.shift();

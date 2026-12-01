@@ -253,4 +253,20 @@ describe('AutopilotDriver (Autonomous AI Driver & Playtester)', () => {
     expect(game.hasStartedDriving).toBe(true);
     expect(game.car.speed).toBeGreaterThan(1000);
   });
+
+  it('does not trigger drift on moderate curves while accelerating through lower gears', () => {
+    const driver = new AutopilotDriver({ mode: 'perfect' });
+    driver.setEnabled(true);
+    driver.setPerception(
+      createMockPerception({
+        car: { speed: 6000, speedRatio: 0.5, steer: 0.4, gear: 3, rpm: 0.65 },
+        road: { currentCurve: 2.0, aheadCurve: 2.0 },
+      }),
+    );
+
+    for (let i = 0; i < 10; i++) {
+      driver.poll();
+    }
+    expect(driver.isDown('drift')).toBe(false);
+  });
 });

@@ -415,9 +415,10 @@ export const ROAD_CHUNKS: readonly RoadChunk[] = [
     fixtureCadenceBeats: 1,
     trafficProfile: 'weaving',
     maneuvers: [
-      { bars: 2, curve: CURVE.EASY * 0.85, blendToNext: true, elevation: 0, easeRatio: [0.25, 0.2] },
-      { bars: 3, curve: CURVE.MEDIUM * 0.95, blendToNext: true, elevation: -HILL.LOW * 0.35, easeRatio: [0.2, 0.2] },
-      { bars: 3, curve: CURVE.EASY * 0.6, elevation: HILL.LOW * 0.2, easeRatio: [0.2, 0.3] },
+      { bars: 1, curve: 0, elevation: 0 },
+      { bars: 2.5, curve: CURVE.EASY * 0.85, blendToNext: true, elevation: 0, easeRatio: [0.25, 0.2] },
+      { bars: 2.5, curve: CURVE.MEDIUM * 0.95, elevation: -HILL.LOW * 0.35, easeRatio: [0.2, 0.25] },
+      { bars: 2, curve: 0, elevation: HILL.LOW * 0.2, easeRatio: [0.25, 0.25] },
     ],
   }),
 

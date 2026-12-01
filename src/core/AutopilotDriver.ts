@@ -265,7 +265,10 @@ export class AutopilotDriver implements InputSource {
 
     // 6. Drift Triggering on Tight Corners (release cleanly on exit for MP-02 exit boost)
     if (this.mode !== 'relaxed') {
-      const enterThreshold = this.mode === 'perfect' ? 1.7 : 2.2;
+      const baseThreshold = this.mode === 'perfect' ? 1.7 : 2.2;
+      // Avoid pinning autopilot in drift deceleration while still accelerating through lower gears
+      const isAcceleratingLowGear = car.gear <= 4 || car.speedRatio < 0.72;
+      const enterThreshold = isAcceleratingLowGear ? Math.max(baseThreshold, 2.6) : baseThreshold;
       const tightCorner =
         Math.abs(road.aheadCurve) > enterThreshold || Math.abs(road.currentCurve) > enterThreshold;
       const maxDriftSafeX = 0.85;
