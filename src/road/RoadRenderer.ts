@@ -149,6 +149,14 @@ export class RoadRenderer {
   private bridgeTowerFogBand = 0;
   private bridgeTowerLineW = 1;
 
+  // Deferred bridge/viaduct parapet reflector lights (Zero GC) so closer wallCol slices never overwrite them
+  private parapetLightCount = 0;
+  private readonly parapetLightLX = new Float64Array(MAX_DRAW_DISTANCE);
+  private readonly parapetLightRX = new Float64Array(MAX_DRAW_DISTANCE);
+  private readonly parapetLightY = new Float64Array(MAX_DRAW_DISTANCE);
+  private readonly parapetLightSize = new Float64Array(MAX_DRAW_DISTANCE);
+  private readonly parapetLightColor = new Array<string>(MAX_DRAW_DISTANCE).fill('');
+
   // Cached bridge bay water gradient to maintain zero per-frame GC allocations
   private cachedBridgeWaterCtx: CanvasRenderingContext2D | null = null;
   private cachedBridgeWaterHeight = -1;
@@ -630,6 +638,7 @@ export class RoadRenderer {
     this.boreMaxY = height;
 
     this.bridgeTowerActive = false;
+    this.parapetLightCount = 0;
 
     // Pass 2: painter's algorithm (back-to-front).
     let pass2StartN = renderDepth - 1;
@@ -748,9 +757,7 @@ export class RoadRenderer {
           const dy = p1.screenY - p2.screenY;
           shouldDeferSlice = !(dy >= 0.15 || p1.screenW >= 8 || seg.sprites.length > 0 || firstTruckIdx !== -1);
         } else if (
-          ((seg.env ?? 'standard') === 'standard' ||
-            seg.env === 'bridge' ||
-            seg.env === 'viaduct') &&
+          (seg.env ?? 'standard') === 'standard' &&
           p1.screenW < 10 &&
           n > 60 &&
           combinedDy < maxCoalesceDy &&
@@ -862,10 +869,24 @@ export class RoadRenderer {
         coalesceFarSeg = null;
       }
 
-      if (refPpu < (legacy ? 0.001 : 0.0022)) continue;
+      if (refPpu < (legacy ? 0.001 : 0.0022)) {
+        if (this.parapetLightCount > 0 && seg.env !== 'bridge' && seg.env !== 'viaduct') {
+          this.flushParapetLights(ctx);
+        }
+        continue;
+      }
 
       const sprites = view.skipProps || isInCurrentTunnel ? EMPTY_SPRITES : seg.sprites;
-      if (sprites.length === 0 && firstTruckIdx === -1) continue;
+      if (sprites.length === 0 && firstTruckIdx === -1) {
+        if (this.parapetLightCount > 0 && seg.env !== 'bridge' && seg.env !== 'viaduct') {
+          this.flushParapetLights(ctx);
+        }
+        continue;
+      }
+
+      if (this.parapetLightCount > 0) {
+        this.flushParapetLights(ctx);
+      }
 
       // Skip segment sprites/traffic if occluded behind a hill crest
       if (p1.screenY - 12000 * scaledPpu >= segClipY) continue;
@@ -1196,6 +1217,10 @@ export class RoadRenderer {
           sampleTrafficMs += performance.now() - tTraffic0;
         }
       }
+    }
+
+    if (this.parapetLightCount > 0) {
+      this.flushParapetLights(ctx);
     }
 
     // Anchor near suspension bridge back-stay onto the bridge parapet and extrapolate nearest pylon wires
@@ -2248,7 +2273,7 @@ export class RoadRenderer {
     }
 
     if (isBridge && (legacy ? w1 >= 18 : true)) {
-      this.renderBridgeParapets(ctx, seg, fogBand, useFastSliceRect, x1, y1, w1, r1, x2, y2, w2, r2);
+      this.renderBridgeParapets(ctx, seg, fogBand, useFastSliceRect, segClipY, x1, y1, w1, r1, x2, y2, w2, r2);
       if (!legacy && w1 >= 4 && (prevEnv !== 'bridge' || nextEnv !== 'bridge')) {
         this.renderBridgeAbutment(
           ctx,
@@ -2266,7 +2291,7 @@ export class RoadRenderer {
         );
       }
     } else if (isViaduct && (legacy ? w1 >= 18 : true)) {
-      this.renderViaductParapets(ctx, seg, palette, fogBand, useFastSliceRect, x1, y1, w1, r1, x2, y2, w2, r2);
+      this.renderViaductParapets(ctx, seg, palette, fogBand, useFastSliceRect, segClipY, x1, y1, w1, r1, x2, y2, w2, r2);
       if (!legacy && w1 >= 4 && (prevEnv !== 'viaduct' || nextEnv !== 'viaduct')) {
         this.renderBridgeAbutment(
           ctx,
@@ -2522,11 +2547,30 @@ export class RoadRenderer {
     ctx.fillRect(rx - 1, topY, pierW + 2, Math.max(1, Math.round(parH * 0.25)));
   }
 
+  private flushParapetLights(ctx: CanvasRenderingContext2D): void {
+    const count = this.parapetLightCount;
+    if (count <= 0) return;
+    let lastColor = '';
+    for (let i = 0; i < count; i++) {
+      const col = this.parapetLightColor[i]!;
+      if (col !== lastColor) {
+        ctx.fillStyle = col;
+        lastColor = col;
+      }
+      const sz = this.parapetLightSize[i]!;
+      const y = this.parapetLightY[i]!;
+      ctx.fillRect(this.parapetLightLX[i]!, y, sz, sz);
+      ctx.fillRect(this.parapetLightRX[i]!, y, sz, sz);
+    }
+    this.parapetLightCount = 0;
+  }
+
   private renderBridgeParapets(
     ctx: CanvasRenderingContext2D,
     seg: RoadSegment,
     fogBand: number,
     useFastSliceRect: boolean,
+    segClipY: number,
     x1: number,
     y1: number,
     w1: number,
@@ -2540,7 +2584,9 @@ export class RoadRenderer {
     const parH1 = Math.max(1, Math.round(w1 * 0.16));
     const parH2 = Math.max(1, Math.round(w2 * 0.16));
     const wallCol = stripe === 0 ? this.fogBridgeWall0[fogBand]! : this.fogBridgeWall1[fogBand]!;
-    const useRectWalls = useFastSliceRect || w1 < 24;
+    const leftEdgeSpan = Math.abs((x1 - w1 - r1) - (x2 - w2 - r2));
+    const rightEdgeSpan = Math.abs((x1 + w1 + r1) - (x2 + w2 + r2));
+    const useRectWalls = (useFastSliceRect || w1 < 24) && leftEdgeSpan <= 1.0 && rightEdgeSpan <= 1.0;
     const mx = (x1 + x2) * 0.5;
     const mw = (w1 + w2) * 0.5;
     const mr = (r1 + r2) * 0.5;
@@ -2595,11 +2641,16 @@ export class RoadRenderer {
       if (refW >= 2) {
         const reflSize = Math.max(1, Math.min(4, Math.round(parHRef * 0.34)));
         const reflY = Math.round(baseAnchorY - parHRef * 0.68);
-        const inset = Math.min(1, Math.max(0, parW - reflSize));
-        ctx.fillStyle =
-          seg.index % 4 === 0 ? this.fogBridgeLightCyan[fogBand]! : this.fogBridgeLightAmber[fogBand]!;
-        ctx.fillRect(leftOuter + inset, reflY, reflSize, reflSize);
-        ctx.fillRect(rightOuter - inset - reflSize, reflY, reflSize, reflSize);
+        if (reflY + reflSize <= segClipY && this.parapetLightCount < MAX_DRAW_DISTANCE) {
+          const inset = Math.min(1, Math.max(0, parW - reflSize));
+          const idx = this.parapetLightCount++;
+          this.parapetLightLX[idx] = leftOuter + inset;
+          this.parapetLightRX[idx] = rightOuter - inset - reflSize;
+          this.parapetLightY[idx] = reflY;
+          this.parapetLightSize[idx] = reflSize;
+          this.parapetLightColor[idx] =
+            seg.index % 4 === 0 ? this.fogBridgeLightCyan[fogBand]! : this.fogBridgeLightAmber[fogBand]!;
+        }
       }
 
       if (w1 >= 14 && seg.index % 8 === 0) {
@@ -2620,6 +2671,7 @@ export class RoadRenderer {
     palette: StagePalette,
     fogBand: number,
     useFastSliceRect: boolean,
+    segClipY: number,
     x1: number,
     y1: number,
     w1: number,
@@ -2633,7 +2685,9 @@ export class RoadRenderer {
     const parH1 = Math.max(1, Math.round(w1 * 0.22));
     const parH2 = Math.max(1, Math.round(w2 * 0.22));
     const wallCol = stripe === 0 ? this.fogViaductWall0[fogBand]! : this.fogViaductWall1[fogBand]!;
-    const useRectWalls = useFastSliceRect || w1 < 24;
+    const leftEdgeSpan = Math.abs((x1 - w1 - r1) - (x2 - w2 - r2));
+    const rightEdgeSpan = Math.abs((x1 + w1 + r1) - (x2 + w2 + r2));
+    const useRectWalls = (useFastSliceRect || w1 < 24) && leftEdgeSpan <= 1.0 && rightEdgeSpan <= 1.0;
     const mx = (x1 + x2) * 0.5;
     const mw = (w1 + w2) * 0.5;
     const mr = (r1 + r2) * 0.5;
@@ -2687,11 +2741,16 @@ export class RoadRenderer {
       if (refW >= 2) {
         const reflSize = Math.max(1, Math.min(4, Math.round(parHRef * 0.28)));
         const reflY = Math.round(baseAnchorY - parHRef * 0.58);
-        const inset = Math.min(1, Math.max(0, wallW - reflSize));
-        ctx.fillStyle =
-          seg.index % 4 === 0 ? this.fogViaductLightAmber[fogBand]! : this.fogRumble1[fogBand]!;
-        ctx.fillRect(leftOuter + inset, reflY, reflSize, reflSize);
-        ctx.fillRect(rightOuter - inset - reflSize, reflY, reflSize, reflSize);
+        if (reflY + reflSize <= segClipY && this.parapetLightCount < MAX_DRAW_DISTANCE) {
+          const inset = Math.min(1, Math.max(0, wallW - reflSize));
+          const idx = this.parapetLightCount++;
+          this.parapetLightLX[idx] = leftOuter + inset;
+          this.parapetLightRX[idx] = rightOuter - inset - reflSize;
+          this.parapetLightY[idx] = reflY;
+          this.parapetLightSize[idx] = reflSize;
+          this.parapetLightColor[idx] =
+            seg.index % 4 === 0 ? this.fogViaductLightAmber[fogBand]! : this.fogRumble1[fogBand]!;
+        }
       }
 
       if (w1 >= 14 && seg.index % 8 === 0) {

@@ -341,19 +341,103 @@ describe('Rendering Uniformity & Regression Invariants', () => {
     expect(postRebaseChevrons).toBeGreaterThan(0);
   });
 
-  it('renders bridge and viaduct guardrail reflector lights continuously from horizon across w1=24 to foreground', () => {
+  it('renders bridge and viaduct guardrail reflector lights continuously in final pixels from horizon across w1=24 to foreground', () => {
     const renderer = new RoadRenderer();
-    const tracker = createTrackingCtx(true);
+    const width = 640;
+    const height = 360;
+    const fb = new Array<string>(width * height).fill('');
+
+    let polyPts: Array<{ x: number; y: number }> = [];
+    let currentRing: Array<{ x: number; y: number }> = [];
+    const rings: Array<Array<{ x: number; y: number }>> = [];
+    const noop = () => {};
+    const fbCtx = {
+      canvas: { width, height },
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      globalAlpha: 1,
+      save: noop,
+      restore: noop,
+      translate: noop,
+      rotate: noop,
+      clip: noop,
+      beginPath: () => {
+        rings.length = 0;
+        currentRing = [];
+        polyPts = currentRing;
+      },
+      moveTo: (x: number, y: number) => {
+        currentRing = [{ x, y }];
+        rings.push(currentRing);
+        polyPts = currentRing;
+      },
+      lineTo: (x: number, y: number) => {
+        polyPts.push({ x, y });
+      },
+      closePath: noop,
+      quadraticCurveTo: noop,
+      arc: noop,
+      stroke: noop,
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        const x0 = Math.max(0, Math.floor(x));
+        const y0 = Math.max(0, Math.floor(y));
+        const x1 = Math.min(width, Math.ceil(x + w));
+        const y1 = Math.min(height, Math.ceil(y + h));
+        const col = String(fbCtx.fillStyle);
+        for (let py = y0; py < y1; py++) {
+          const row = py * width;
+          for (let px = x0; px < x1; px++) {
+            fb[row + px] = col;
+          }
+        }
+      },
+      fill: () => {
+        const col = String(fbCtx.fillStyle);
+        for (const ring of rings) {
+          if (ring.length < 3) continue;
+          let minY = height;
+          let maxY = 0;
+          for (const p of ring) {
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+          }
+          const yStart = Math.max(0, Math.ceil(minY));
+          const yEnd = Math.min(height - 1, Math.floor(maxY));
+          for (let py = yStart; py <= yEnd; py++) {
+            const xs: number[] = [];
+            for (let i = 0; i < ring.length; i++) {
+              const a = ring[i]!;
+              const b = ring[(i + 1) % ring.length]!;
+              if ((a.y <= py && b.y > py) || (b.y <= py && a.y > py)) {
+                xs.push(a.x + ((py - a.y) / (b.y - a.y)) * (b.x - a.x));
+              }
+            }
+            xs.sort((a, b) => a - b);
+            const row = py * width;
+            for (let k = 0; k + 1 < xs.length; k += 2) {
+              const xStart = Math.max(0, Math.ceil(xs[k]!));
+              const xEnd = Math.min(width, Math.floor(xs[k + 1]!));
+              for (let px = xStart; px < xEnd; px++) {
+                fb[row + px] = col;
+              }
+            }
+          }
+        }
+      },
+      createLinearGradient: () => ({ addColorStop: noop }),
+    } as unknown as CanvasRenderingContext2D;
 
     for (const env of ['bridge', 'viaduct'] as const) {
+      fb.fill('');
       const segs: RoadSegment[] = [];
-      for (let i = 0; i < 200; i++) {
+      for (let i = 0; i < 340; i++) {
         segs.push({
           index: i,
           p1: createPoint(0, i * 200),
           p2: createPoint(0, (i + 1) * 200),
           curve: 0,
-          stripe: i % 3 === 0 ? 0 : 1,
+          stripe: (Math.floor(i / 3) % 2) as 0 | 1,
           sprites: [],
           fog: 1,
           env,
@@ -370,35 +454,62 @@ describe('Rendering Uniformity & Regression Invariants', () => {
         cameraHeight: 1000,
         cameraDepth: 0.84,
         roadWidth: 2000,
-        drawDistance: 180,
-        fogDensity: 2,
-        width: 640,
-        height: 360,
+        drawDistance: 320,
+        fogDensity: 5,
+        width,
+        height,
       };
 
-      tracker.resetBounds();
       const palette = env === 'bridge' ? PALETTE_NIGHT_FUNK : PALETTE_AKIBA_NIGHT;
-      renderer.render(tracker.ctx, track, view, palette);
+      renderer.render(fbCtx, track, view, palette);
 
-      // Reflector lights on bridge/viaduct outer parapets use bright cyan/amber accent fills (not road/grass/rail)
+      // Count surviving reflector light pixels (not overwritten by closer wallCol) across far, mid-seam, and near Y bands
       const lightColors =
         env === 'bridge'
           ? new Set(['#00f5d4', '#ff9e24'])
           : new Set(['#ffaa00']);
-      const reflectorRects = tracker.rects.filter(
-        (r) =>
-          r.w >= 1 &&
-          r.w <= 4 &&
-          r.h === r.w &&
-          r.y > 175 &&
-          r.y < 360 &&
-          (lightColors.has(r.fillStyle) || r.w >= 2),
-      );
-      const aboveSeam = reflectorRects.filter((r) => r.y < 215);
-      const belowSeam = reflectorRects.filter((r) => r.y > 235);
-      expect(aboveSeam.length).toBeGreaterThanOrEqual(4);
-      expect(belowSeam.length).toBeGreaterThanOrEqual(2);
+      let farLightRows = 0;
+      let midSeamLightRows = 0;
+      let nearLightRows = 0;
+      for (let py = 180; py < height; py++) {
+        let rowHasLight = false;
+        const row = py * width;
+        for (let px = 0; px < width; px++) {
+          const col = fb[row + px]!;
+          if (lightColors.has(col)) {
+            rowHasLight = true;
+            break;
+          }
+        }
+        if (rowHasLight) {
+          if (py <= 195) farLightRows++;
+          else if (py <= 212) midSeamLightRows++;
+          else nearLightRows++;
+        }
+      }
+      expect(farLightRows).toBeGreaterThanOrEqual(4);
+      expect(midSeamLightRows).toBeGreaterThanOrEqual(4);
+      expect(nearLightRows).toBeGreaterThanOrEqual(2);
     }
+  });
+
+  it('keeps palm crown silhouette continuous across the leaf=24 distance threshold (no sudden top-crown pop)', () => {
+    const tracker = createTrackingCtx(true);
+    const ppuBelow = 23 / 1320;
+    const ppuAbove = 25 / 1320;
+
+    tracker.resetBounds();
+    drawProp(tracker.ctx, 'palm', 320, 260, ppuBelow, 1, 0, 0, 0, Infinity, 0.2);
+    const rectsBelow = tracker.rects.length;
+    const topBelow = tracker.getBounds().minY;
+
+    tracker.resetBounds();
+    drawProp(tracker.ctx, 'palm', 320, 260, ppuAbove, 1, 0, 0, 0, Infinity, 0.2);
+    const rectsAbove = tracker.rects.length;
+    const topAbove = tracker.getBounds().minY;
+
+    expect(rectsAbove).toBe(rectsBelow);
+    expect(Math.abs(topAbove - topBelow)).toBeLessThan(8);
   });
 
   it('keeps pylon wires and suspension bridge cables finite and visible in the viewport when nearest towers cross cameraDepth', () => {
