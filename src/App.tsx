@@ -31,6 +31,7 @@ import {
 } from './ui/cockpit/visorPhotoStore';
 import { CRTOverlay } from './ui/CRTOverlay';
 import { DebugPanel, loadSavedTuning } from './ui/DebugPanel';
+import { GalleryShowcase } from './ui/GalleryShowcase';
 import { HUD } from './ui/HUD';
 import { MainMenu } from './ui/MainMenu';
 import { RadioSelector } from './ui/RadioSelector';
@@ -69,6 +70,14 @@ declare global {
 }
 
 export function App() {
+  const isGallery = new URLSearchParams(window.location.search).has('gallery');
+  if (isGallery) {
+    return <GalleryShowcase />;
+  }
+  return <GameApp />;
+}
+
+function GameApp() {
   const [bridge] = useState(() => new TelemetryBridge<TelemetrySnapshot, GameEvent>(TELEMETRY_HZ));
   const [audio] = useState(() => new FunkAudioEngine());
   const [preloader] = useState(() => new AssetPreloader());
