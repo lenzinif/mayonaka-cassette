@@ -1,4 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import {
+  BUILDING_ARCH_DIMS,
+  FURNITURE_PROP_DIMS,
+  quantizeFogBand,
+  SIGN_VARIANT_DIMS,
+} from './PropAtlas';
+import { PROP_REGISTRY } from './PropRegistry';
 import type { PropKind } from './RoadSegment';
 import {
   drawPine,
@@ -14,13 +21,17 @@ function createMockCanvas(): {
   ctx: CanvasRenderingContext2D;
   get rectCalls(): number;
   get fillCalls(): number;
+  get drawImageCalls(): number;
   get stateChanges(): number;
   get fills(): readonly string[];
+  get rects(): readonly { x: number; y: number; w: number; h: number }[];
 } {
   let rectCalls = 0;
   let fillCalls = 0;
+  let drawImageCalls = 0;
   const stateChanges = 0;
   const fills: string[] = [];
+  const rects: { x: number; y: number; w: number; h: number }[] = [];
   const noop = () => {};
 
   const ctx = {
@@ -41,9 +52,13 @@ function createMockCanvas(): {
       fillCalls++;
     },
     stroke: noop,
-    fillRect: () => {
+    drawImage: () => {
+      drawImageCalls++;
+    },
+    fillRect: (x: number, y: number, w: number, h: number) => {
       rectCalls++;
       fills.push(ctx.fillStyle as string);
+      rects.push({ x, y, w, h });
     },
     createLinearGradient: () => ({ addColorStop: noop }),
   } as unknown as CanvasRenderingContext2D;
@@ -56,11 +71,17 @@ function createMockCanvas(): {
     get fillCalls() {
       return fillCalls;
     },
+    get drawImageCalls() {
+      return drawImageCalls;
+    },
     get stateChanges() {
       return stateChanges;
     },
     get fills() {
       return fills;
+    },
+    get rects() {
+      return rects;
     },
   };
 }
@@ -127,11 +148,20 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
     expect(mock.rectCalls).toBeGreaterThan(0);
   });
 
-  it('renders Akiba high-rise buildings with storefronts, window matrix, and vertical neon sign', () => {
-    const mock = createMockCanvas();
-    drawProp(mock.ctx, 'building', 180, 260, 0.02, -1, 0, 0);
-    // Large building facade generates multiple facade, window, sign, and storefront rects
-    expect(mock.rectCalls).toBeGreaterThan(15);
+  it('renders Akiba high-rise buildings via compact silhouette fallback in Node without crossing road edge', () => {
+    const mockLeft = createMockCanvas();
+    drawProp(mockLeft.ctx, 'building', 180, 260, 0.02, -1, 0, 0);
+    expect(mockLeft.rectCalls).toBe(3);
+    for (const r of mockLeft.rects) {
+      expect(r.x + r.w).toBeLessThanOrEqual(180);
+    }
+
+    const mockRight = createMockCanvas();
+    drawProp(mockRight.ctx, 'building', 460, 260, 0.02, 1, 0, 0);
+    expect(mockRight.rectCalls).toBe(3);
+    for (const r of mockRight.rects) {
+      expect(r.x).toBeGreaterThanOrEqual(460);
+    }
   });
 
   it('renders overhead Shuto highway gantries spanning the roadway', () => {
@@ -192,15 +222,24 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
     expect(mockBoard0.fills).toContain('#ff007f');
   });
 
-  it('renders 3 distinct building styles (Akiba Mart, Shinjuku Cyber Glass, Showa Retro Block)', () => {
-    const mock = createMockCanvas();
-    // Variant 0: Akiba Megamart
-    drawProp(mock.ctx, 'building', 180, 260, 0.02, -1, 0, 0);
-    // Variant 1: Shinjuku Cyber Skyscraper
-    drawProp(mock.ctx, 'building', 180, 260, 0.02, -1, 1, 0);
-    // Variant 2: Showa Retro Block with Rooftop Kanji Billboard & Fire Escape
-    drawProp(mock.ctx, 'building', 180, 260, 0.02, -1, 2, 0);
-    expect(mock.rectCalls).toBeGreaterThan(45);
+  it('renders 3 distinct building styles (Akiba Mart, Shinjuku Cyber Glass, Showa Retro Block) strictly within PROP_REGISTRY bounds', () => {
+    const reg = PROP_REGISTRY.building;
+    for (const dims of BUILDING_ARCH_DIMS) {
+      expect(dims.worldWidth).toBeLessThanOrEqual(reg.worldWidth);
+      expect(dims.worldHeight).toBeLessThanOrEqual(reg.worldHeight);
+      expect(dims.worldHeight).toBeGreaterThanOrEqual(8200);
+    }
+
+    const heights: number[] = [];
+    for (let v = 0; v < 3; v++) {
+      const mock = createMockCanvas();
+      drawProp(mock.ctx, 'building', 180, 260, 0.02, -1, v, 0);
+      expect(mock.rectCalls).toBe(3);
+      const minTop = Math.min(...mock.rects.map((r) => r.y));
+      heights.push(260 - minTop);
+    }
+    // 3 distinct silhouettes/heights across variants 0, 1, 2
+    expect(new Set(heights).size).toBe(3);
   });
 
   it('renders Japanese delta transmission towers with waist, V-basket, and overhead cables', () => {
@@ -210,11 +249,11 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
     expect(mock.fillCalls).toBeGreaterThan(2);
   });
 
-  it('renders VMS test message (PROVA / TEST) when variant is 0', () => {
+  it('renders VMS compact silhouette in Node with inset legs and amber LED face', () => {
     const mock = createMockCanvas();
     drawProp(mock.ctx, 'vms', 320, 240, 0.03, 1, 0, 0.8);
-    // Letter matrix generates multiple letter pixel blocks
-    expect(mock.rectCalls).toBeGreaterThan(15);
+    expect(mock.rectCalls).toBe(4);
+    expect(mock.fills).toContain('#ffe066');
   });
 
   it('renders two distinct roadside shrub silhouettes (dome hedge vs tiered Niwaki)', () => {
@@ -228,7 +267,7 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
     expect(mockNiwaki.rectCalls).toBeGreaterThan(3);
   });
 
-  it('renders normal Japanese road signs (Speed Limit 80, Highway Exit, Curve Hazard Diamond)', () => {
+  it('renders normal Japanese road signs (Speed Limit 80, Highway Exit, Curve Hazard Diamond) within canonical bounds', () => {
     const mock = createMockCanvas();
     // Variant 0: Speed 80
     drawProp(mock.ctx, 'sign', 320, 240, 0.025, 1, 0, 0);
@@ -237,8 +276,31 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
     // Variant 2: Caution Curve Diamond
     drawProp(mock.ctx, 'sign', 320, 240, 0.025, 1, 2, 0);
 
-    expect(mock.rectCalls).toBeGreaterThan(12);
-    expect(mock.fillCalls).toBeGreaterThan(2);
+    expect(mock.rectCalls).toBe(6);
+    expect(mock.fills).toContain('#e63946');
+    expect(mock.fills).toContain('#006b47');
+    expect(mock.fills).toContain('#ffcc00');
+    for (const d of SIGN_VARIANT_DIMS) {
+      expect(d.worldWidth).toBeLessThanOrEqual(PROP_REGISTRY.sign.worldWidth);
+      expect(d.worldHeight).toBeLessThanOrEqual(PROP_REGISTRY.sign.worldHeight);
+    }
+  });
+
+  it('enforces canonical 4B scale hierarchy across furniture and signage props', () => {
+    expect(PROP_REGISTRY.lamp.worldHeight).toBeGreaterThan(PROP_REGISTRY.vms.worldHeight);
+    expect(PROP_REGISTRY.vms.worldHeight).toBeGreaterThan(PROP_REGISTRY.billboard.worldHeight);
+    expect(PROP_REGISTRY.billboard.worldHeight).toBeGreaterThan(PROP_REGISTRY.sign.worldHeight);
+    expect(PROP_REGISTRY.sign.worldHeight).toBeGreaterThan(PROP_REGISTRY.canopy.worldHeight);
+    expect(PROP_REGISTRY.canopy.worldHeight).toBeGreaterThan(PROP_REGISTRY.kiosk.worldHeight);
+    expect(PROP_REGISTRY.kiosk.worldHeight).toBeGreaterThan(PROP_REGISTRY['bus-stop'].worldHeight);
+    expect(PROP_REGISTRY['bus-stop'].worldHeight).toBeGreaterThan(PROP_REGISTRY.phonebooth.worldHeight);
+    expect(PROP_REGISTRY.phonebooth.worldHeight).toBeGreaterThan(PROP_REGISTRY.chevron.worldHeight);
+    expect(PROP_REGISTRY.chevron.worldHeight).toBeGreaterThan(PROP_REGISTRY.bench.worldHeight);
+    for (const [k, dims] of Object.entries(FURNITURE_PROP_DIMS)) {
+      const reg = PROP_REGISTRY[k as keyof typeof FURNITURE_PROP_DIMS];
+      expect(dims.worldWidth).toBe(reg.worldWidth);
+      expect(dims.worldHeight).toBe(reg.worldHeight);
+    }
   });
 
     it('renders Ponte A highway overpass (Ponte A) across all 3 variants with shadow and pillars', () => {
@@ -411,9 +473,18 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
       expect(mockPalm.fills).not.toContain('#14f1d9');
     });
 
-    it('increases fillRect detail monotonically across LOD tiers and stays compact at ppu = 0.006', () => {
+    it('quantizes atmospheric fog into 3 deterministic PropAtlas bands', () => {
+      expect(quantizeFogBand(0)).toBe(0);
+      expect(quantizeFogBand(0.24)).toBe(0);
+      expect(quantizeFogBand(0.25)).toBe(1);
+      expect(quantizeFogBand(0.67)).toBe(1);
+      expect(quantizeFogBand(0.68)).toBe(2);
+      expect(quantizeFogBand(1)).toBe(2);
+    });
+
+    it('increases fillRect detail monotonically across LOD tiers for legacy procedural props and keeps 4A/4B compact', () => {
       const ppus = [0.005, 0.01, 0.018, 0.035];
-      const kinds: readonly PropKind[] = ['building', 'lamp', 'billboard', 'gantry'];
+      const kinds: readonly PropKind[] = ['gantry'];
 
       for (const kind of kinds) {
         const counts: number[] = [];
@@ -428,11 +499,11 @@ describe('Fase 4 — Elementi a Bordo Pista (RoadsideProps.ts)', () => {
         expect(counts[counts.length - 1]!).toBeGreaterThan(counts[0]!);
       }
 
-      // Compact far LOD budget at ppu = 0.006
+      // Compact far & Node silhouette budget for pre-baked building across all variants
       for (let variant = 0; variant < 3; variant++) {
         const mockBldg = createMockCanvas();
         drawProp(mockBldg.ctx, 'building', 320, 240, 0.006, 1, variant, 0);
-        expect(mockBldg.rectCalls).toBeLessThanOrEqual(8);
+        expect(mockBldg.rectCalls).toBeLessThanOrEqual(4);
       }
 
       const mockLamp = createMockCanvas();

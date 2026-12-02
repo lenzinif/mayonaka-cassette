@@ -1,4 +1,13 @@
 import { lerpHexColor, type SceneryTheme } from './palette';
+import {
+  BUILDING_ARCH_DIMS,
+  FURNITURE_PROP_DIMS,
+  getBuildingSprite,
+  getFurnitureSprite,
+  quantizeFogBand,
+  SIGN_VARIANT_DIMS,
+  type PropSpriteFrame,
+} from './PropAtlas';
 import { getPropWorldHeightFromRegistry } from './PropRegistry';
 import type { PropKind } from './RoadSegment';
 
@@ -169,19 +178,15 @@ const PINE_TIERS = [
 ] as const;
 
 const LAMP_POLE = '#3d3358';
-const LAMP_POLE_EDGE = '#6e5f94';
 const LAMP_LIGHT = '#fff3b0';
 
 const BILLBOARD_FACE = ['#ff2a6d', '#05d9e8', '#ffd319'] as const;
 const BILLBOARD_FRAME = '#1a0f2b';
-const BILLBOARD_EQ_HEIGHTS = [0.45, 0.8, 0.6, 0.9, 0.5] as const;
 
-// Akiba Urban Canyon Facades & Neon Signs
-const BUILDING_BODY = ['#0a0618', '#0e0922', '#080514'] as const;
-const BUILDING_TRIM = ['#241542', '#311d57', '#1b1035'] as const;
-const BUILDING_SIGN_BG = ['#ff0055', '#00f5d4', '#ffd166'] as const;
-const BUILDING_SIGN_TEXT = ['#ffffff', '#080417', '#120224'] as const;
-const BUILDING_AWNING = ['#ff2a85', '#00bbf9', '#ffbe0b'] as const;
+// Akiba Urban Canyon Facades & Neon Signs (used by far/greybox building silhouette)
+const BUILDING_BODY = ['#110a26', '#0a1026', '#1c122b'] as const;
+const BUILDING_SIDE_SHADE = ['#080414', '#060917', '#0e0817'] as const;
+const BUILDING_ACCENT = ['#ff0055', '#00f5d4', '#ff007f'] as const;
 
 // Shuto Highway Overhead Gantry & VMS
 const GANTRY_STEEL = '#26203a';
@@ -672,66 +677,40 @@ function drawLamp(
   side: number,
   fogFactor = 0,
 ): void {
-  const h = 2800 * ppu;
-  const arm = 720 * ppu * -side;
-  const w = Math.max(1, Math.round(72 * ppu));
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'lamp',
+    0,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
+  }
+
+  // Far-horizon or Node/greybox fallback (pole stays centered at x; arm overhangs at top)
+  const dims = FURNITURE_PROP_DIMS.lamp;
+  const h = Math.max(4, Math.round(dims.worldHeight * ppu));
+  const arm = Math.round(dims.worldWidth * 0.78 * ppu) * -side;
+  const w = Math.max(1, Math.round(55 * ppu));
   const rx = Math.round(x);
-  const ry = Math.round(y);
   const topY = Math.round(y - h);
   const poleCol = fogColor(LAMP_POLE, fogFactor, false);
   const lightCol = fogColor(LAMP_LIGHT, fogFactor, true);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-  const tMid = isAtmospheric ? 0 : detailFactor(h, 16, 44);
-  const tNear = isAtmospheric ? 0 : detailFactor(h, 40, 72);
 
-  // Base steel plinth (emerges smoothly)
-  if (w >= 2 && tMid > 0.04) {
-    const baseW = w * 2.2;
-    const baseH = Math.max(2, Math.round(h * 0.1));
-    ctx.fillStyle = blendDetail(poleCol, fogColor('#241138', fogFactor, false), tMid);
-    ctx.fillRect(Math.round(rx - baseW * 0.5), ry - baseH, Math.round(baseW), baseH);
-  }
-
-  // Vertical pole + neon rim highlight
   ctx.fillStyle = poleCol;
-  ctx.fillRect(Math.round(rx - w * 0.5), topY, w, Math.max(2, Math.round(h)));
-  if (w >= 2 && tMid > 0.04) {
-    ctx.fillStyle = blendDetail(poleCol, fogColor(LAMP_POLE_EDGE, fogFactor, true), tMid);
-    ctx.fillRect(side < 0 ? rx : Math.round(rx - w * 0.5), topY, 1, Math.max(2, Math.round(h)));
-  }
+  ctx.fillRect(Math.round(rx - w * 0.5), topY, w, h);
 
-  // Horizontal cantilever arm
   const armStartX = Math.round(Math.min(rx, rx + arm));
   const armW = Math.max(2, Math.round(Math.abs(arm)));
-  ctx.fillStyle = poleCol;
-  ctx.fillRect(armStartX, topY, armW, w);
+  ctx.fillRect(armStartX, topY, armW, Math.max(1, w));
 
   const lw = Math.max(2, Math.round(280 * ppu));
-  const lh = Math.max(1, Math.round(75 * ppu));
-  const lampX = Math.round(rx + arm - lw * 0.5);
-  const lampY = topY + w;
-
-  // Near details: diagonal support strut & soft neon glow halos
-  if (tNear > 0.04) {
-    if (w >= 2) {
-      ctx.fillStyle = poleCol;
-      ctx.fillRect(
-        Math.round(rx + arm * 0.28),
-        topY + w,
-        Math.max(1, Math.round(Math.abs(arm) * 0.25)),
-        w,
-      );
-    }
-    if (lw >= 5 && tNear > 0.45 && fogFactor < 0.55) {
-      ctx.fillStyle = 'rgba(255, 243, 176, 0.22)';
-      ctx.fillRect(lampX - Math.round(lw * 0.45), lampY - lh, Math.round(lw * 1.9), lh * 4);
-      ctx.fillStyle = 'rgba(5, 217, 232, 0.25)';
-      ctx.fillRect(lampX - Math.round(lw * 0.2), lampY, Math.round(lw * 1.4), lh * 2);
-    }
-  }
-
+  const lh = Math.max(1, Math.round(80 * ppu));
   ctx.fillStyle = lightCol;
-  ctx.fillRect(lampX, lampY, lw, lh);
+  ctx.fillRect(Math.round(rx + arm - lw * 0.5), topY + Math.max(1, w), lw, lh);
 }
 
 // ---------------------------------------------------------------------------
@@ -742,114 +721,86 @@ function drawBillboard(
   x: number,
   y: number,
   ppu: number,
+  side: number,
   variant: number,
+  beatPulse = 0,
   fogFactor = 0,
 ): void {
-  const w = Math.max(4, Math.round(2600 * ppu));
-  const h = Math.max(3, Math.round(1300 * ppu));
-  const legH = Math.max(2, Math.round(1100 * ppu));
-  const legW = Math.max(1, Math.round(95 * ppu));
+  const fogBand = quantizeFogBand(fogFactor);
+  const v = ((variant % 3) + 3) % 3;
+  const frame = getFurnitureSprite(
+    'billboard',
+    v,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    // 1-2 lightweight beat pulse highlights over twin floodlights when close & clear
+    if (fogBand < 2 && beatPulse > 0.35) {
+      const drawW = Math.round(frame.worldWidth * ppu);
+      const drawH = Math.round(frame.worldHeight * ppu);
+      const destX = Math.round(x - drawW * frame.anchorX);
+      const destY = Math.round(y - drawH * frame.anchorY);
+      const floodS = Math.max(2, Math.round(drawW * 0.05));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(destX + Math.round(drawW * 0.24), destY + Math.round(drawH * 0.04), floodS, floodS);
+      ctx.fillRect(destX + Math.round(drawW * 0.68), destY + Math.round(drawH * 0.04), floodS, floodS);
+    }
+    return;
+  }
+
+  const dims = FURNITURE_PROP_DIMS.billboard;
+  const w = Math.max(4, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(3, Math.round(dims.worldHeight * 0.45 * ppu));
+  const legH = Math.max(2, Math.round(dims.worldHeight * 0.48 * ppu));
+  const legW = Math.max(1, Math.round(110 * ppu));
   const rx = Math.round(x);
   const ry = Math.round(y);
   const top = ry - legH - h;
   const left = Math.round(rx - w * 0.5);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
   const frameCol = fogColor(BILLBOARD_FRAME, fogFactor, false);
-  const v = variant % BILLBOARD_FACE.length;
   const faceCol = fogColor(BILLBOARD_FACE[v]!, fogFactor, true);
 
-  const leftLegX = Math.round(rx - w * 0.3 - legW * 0.5);
-  const rightLegX = Math.round(rx + w * 0.3 - legW * 0.5);
   ctx.fillStyle = frameCol;
-  ctx.fillRect(leftLegX, ry - legH, legW, legH);
-  ctx.fillRect(rightLegX, ry - legH, legW, legH);
-
-  const tBrace = detailFactor(w, 16, 30);
-  if (tBrace > 0.04 && legH >= 4) {
-    ctx.fillStyle = blendDetail(frameCol, fogColor('#3d3358', fogFactor, false), tBrace);
-    ctx.fillRect(leftLegX, Math.round(ry - legH * 0.55), rightLegX - leftLegX + legW, Math.max(1, Math.round(legW * 0.45)));
-  }
-
-  ctx.fillStyle = frameCol;
+  ctx.fillRect(Math.round(rx - w * 0.28 - legW * 0.5), ry - legH, legW, legH);
+  ctx.fillRect(Math.round(rx + w * 0.28 - legW * 0.5), ry - legH, legW, legH);
   ctx.fillRect(left, top, w, h);
 
-  const pad = Math.max(1, Math.round(80 * ppu));
-  const innerX = left + pad;
-  const innerY = top + pad;
-  const innerW = Math.max(2, w - pad * 2);
-  const innerH = Math.max(2, h - pad * 2);
-
+  const pad = Math.max(1, Math.round(w * 0.05));
   ctx.fillStyle = faceCol;
-  ctx.fillRect(innerX, innerY, innerW, innerH);
+  ctx.fillRect(left + pad, top + pad, Math.max(2, w - pad * 2), Math.max(2, h - pad * 2));
+}
 
-  const tArt = detailFactor(w, 24, 42);
-  if (tArt <= 0.04) return;
-
-  if (isAtmospheric) {
-    ctx.fillStyle = blendDetail(faceCol, frameCol, tArt);
-    const bandH = Math.max(1, Math.round(innerH * 0.14));
-    ctx.fillRect(innerX + 2, innerY + Math.round(innerH * 0.3), Math.max(2, Math.round(innerW * 0.6)), bandH);
-    ctx.fillRect(innerX + 2, innerY + Math.round(innerH * 0.62), Math.max(2, Math.round(innerW * 0.4)), bandH);
-    return;
-  }
-
-  // Progressive floodlights & catwalk
-  ctx.fillStyle = blendDetail(frameCol, fogColor('#fff3b0', fogFactor, true), tArt);
-  ctx.fillRect(Math.round(rx - w * 0.28), top - Math.max(1, Math.round(legW * 0.5)), Math.max(2, legW), Math.max(1, Math.round(legW * 0.5)));
-  ctx.fillRect(Math.round(rx + w * 0.22), top - Math.max(1, Math.round(legW * 0.5)), Math.max(2, legW), Math.max(1, Math.round(legW * 0.5)));
-  ctx.fillStyle = blendDetail(frameCol, fogColor('#3a1d5c', fogFactor, false), tArt);
-  ctx.fillRect(left - 1, top + h, w + 2, Math.max(1, Math.round(legW * 0.5)));
-
-  const artFrameCol = blendDetail(faceCol, frameCol, tArt);
-  if (innerW >= 12 && innerH >= 6) {
-    if (v === 0) {
-      // Melon Soda Cup
-      const cupW = Math.max(3, Math.round(innerW * 0.22));
-      const cupH = Math.max(4, Math.round(innerH * 0.72));
-      const cupX = innerX + Math.round(innerW * 0.1);
-      const cupY = innerY + Math.round((innerH - cupH) * 0.5);
-      ctx.fillStyle = blendDetail(faceCol, fogColor('#00f59b', fogFactor, true), tArt);
-      ctx.fillRect(cupX, cupY, cupW, cupH);
-      ctx.fillStyle = blendDetail(faceCol, fogColor('#fff6d6', fogFactor, true), tArt);
-      ctx.fillRect(cupX, cupY, cupW, Math.max(1, Math.round(cupH * 0.28)));
-      ctx.fillStyle = artFrameCol;
-      for (let i = 1; i <= 3; i++) {
-        const sh = Math.max(1, Math.round(innerH * 0.08 * i));
-        ctx.fillRect(
-          cupX + cupW + Math.round(innerW * 0.08),
-          innerY + Math.round(innerH * (0.28 + i * 0.17)),
-          Math.round(innerW * 0.5),
-          sh,
-        );
-      }
-    } else if (v === 1) {
-      // Cassette EQ Bars
-      ctx.fillStyle = artFrameCol;
-      const barCount = 5;
-      const barW = Math.max(1, Math.floor((innerW * 0.7) / barCount) - 1);
-      for (let b = 0; b < barCount; b++) {
-        const bh = Math.max(2, Math.round(innerH * BILLBOARD_EQ_HEIGHTS[b]!));
-        const bx = innerX + Math.round(innerW * 0.15) + b * (barW + Math.max(1, Math.round(barW * 0.35)));
-        ctx.fillRect(bx, innerY + innerH - bh, barW, bh);
-      }
-    } else {
-      // Wangan Turbo Sun
-      const sunS = Math.max(3, Math.round(innerH * 0.65));
-      ctx.fillStyle = blendDetail(faceCol, fogColor('#ff2a6d', fogFactor, true), tArt);
-      ctx.fillRect(innerX + Math.round(innerW * 0.12), innerY + Math.round((innerH - sunS) * 0.5), sunS, sunS);
-      ctx.fillStyle = artFrameCol;
-      for (let i = 1; i <= 3; i++) {
-        const sh = Math.max(1, Math.round(innerH * 0.07 * i));
-        ctx.fillRect(innerX, innerY + Math.round(innerH * (0.35 + i * 0.15)), innerW, sh);
-      }
-    }
-  } else {
-    ctx.fillStyle = artFrameCol;
-    for (let i = 1; i <= 3; i++) {
-      const sh = Math.max(1, innerH * 0.06 * i);
-      ctx.fillRect(innerX, innerY + innerH * (0.35 + i * 0.15), innerW, sh);
-    }
-  }
+/**
+ * Draws a pre-baked pseudo-3D prop sprite in 1 blit when projected size reaches mid-range.
+ * Returns `false` when the prop is tiny/far or running in a headless Node canvas.
+ */
+function blitPropSprite(
+  ctx: CanvasRenderingContext2D,
+  frame: PropSpriteFrame,
+  x: number,
+  y: number,
+  ppu: number,
+): boolean {
+  const drawW = Math.max(2, Math.round(frame.worldWidth * ppu));
+  const drawH = Math.max(4, Math.round(frame.worldHeight * ppu));
+  if ((drawW < 14 && drawH < 18) || typeof ctx.drawImage !== 'function') return false;
+  const destX = Math.round(x - drawW * frame.anchorX);
+  const destY = Math.round(y - drawH * frame.anchorY);
+  ctx.drawImage(
+    frame.atlas as CanvasImageSource,
+    frame.sx,
+    frame.sy,
+    frame.sw,
+    frame.sh,
+    destX,
+    destY,
+    drawW,
+    drawH,
+  );
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -864,366 +815,61 @@ function drawBuilding(
   variant: number,
   fogFactor = 0,
 ): void {
+  const archVariant = ((variant % 3) + 3) % 3;
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getBuildingSprite(
+    archVariant,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
+  }
+
+  // Far-horizon (< 14 px wide) or headless Node/greybox fallback: compact 3-rect 3D silhouette
+  const dims = BUILDING_ARCH_DIMS[archVariant]!;
+  const w = Math.max(6, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(12, Math.round(dims.worldHeight * ppu));
   const rx = Math.round(x);
   const ry = Math.round(y);
-  const archVariant = variant % 3;
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
+  const left = side < 0 ? rx - w : rx;
+  const topY = ry - h;
 
+  const frontCol = fogColor(BUILDING_BODY[archVariant]!, fogFactor, false);
+  const sideCol = fogColor(BUILDING_SIDE_SHADE[archVariant]!, fogFactor, false);
+  const accentCol = fogColor(BUILDING_ACCENT[archVariant]!, fogFactor, true);
+
+  const sideW = Math.max(2, Math.round(w * 0.26));
+  const frontW = Math.max(4, w - sideW);
+  const frontX = side < 0 ? left : left + sideW;
+  const sideX = side < 0 ? left + frontW : left;
+
+  const topReserve = Math.round(h * (archVariant === 0 ? 0.15 : archVariant === 1 ? 0.11 : 0.25));
+  const bodyTopY = topY + topReserve;
+  const bodyH = Math.max(6, ry - bodyTopY);
+
+  ctx.fillStyle = frontCol;
+  ctx.fillRect(frontX, bodyTopY, frontW, bodyH);
+
+  ctx.fillStyle = sideCol;
+  ctx.fillRect(sideX, bodyTopY + 1, sideW, Math.max(4, bodyH - 1));
+
+  ctx.fillStyle = accentCol;
   if (archVariant === 0) {
-    // =========================================================================
-    // ARCHITECTURE 1: Akiba Megamart & Arcade with Vertical Neon Blade Sign
-    // =========================================================================
-    const w = Math.max(6, Math.round(3400 * ppu));
-    const h = Math.max(14, Math.round(7600 * ppu));
-    const topY = ry - h;
-    const left = side < 0 ? rx - w : rx;
-    const v = variant % BUILDING_BODY.length;
-
-    const facadeCol = fogColor(BUILDING_BODY[v]!, fogFactor, false);
-    const trimCol = fogColor(BUILDING_TRIM[v]!, fogFactor, false);
-    const bladeBg = fogColor(BUILDING_SIGN_BG[v]!, fogFactor, true);
-    const winColorA = fogColor('#ffeaa7', fogFactor, true);
-    const winColorB = fogColor('#00f5d4', fogFactor, true);
-
-    // Main Facade Tower
-    ctx.fillStyle = facadeCol;
-    ctx.fillRect(left, topY, w, h);
-
-    // Structural edge / pillar on road side + roof parapet
-    ctx.fillStyle = trimCol;
-    const trimW = Math.max(1, Math.round(w * 0.08));
-    ctx.fillRect(side < 0 ? left + w - trimW : left, topY, trimW, h);
-    const roofH = Math.max(2, Math.round(h * 0.06));
-    ctx.fillRect(left, topY, w, roofH);
-
-    // Road-corner Vertical Neon Blade Sign (consistent position from far to near)
-    const signW = Math.max(2, Math.round(w * 0.18));
-    const signH = Math.max(4, Math.round(h * 0.44));
-    const signY = topY + Math.round(h * 0.16);
-    const signX = side < 0 ? left + w - signW : left;
-    ctx.fillStyle = bladeBg;
-    ctx.fillRect(signX, signY, signW, signH);
-
-    const tWin = detailFactor(h, 48, 88);
-    if (tWin <= 0.04) return;
-
-    const usableW = Math.max(4, w - trimW);
-    const facadeLeft = side < 0 ? left : left + trimW;
-    const shopH = Math.max(5, Math.round(h * 0.22));
-    const shopY = ry - shopH;
-    const upperH = shopY - (topY + roofH);
-    const floors = 5;
-    const floorStep = upperH / floors;
-
-    const tCols = isAtmospheric ? 0 : detailFactor(h, 96, 134);
-    const tShop = detailFactor(h, 64, 104);
-    const tFine = isAtmospheric ? 0 : detailFactor(h, 114, 150);
-
-    // Upper floor windows: continuous floor bands at mid-range, smoothly splitting into columns near-up
-    const winBlendA = blendDetail(facadeCol, winColorA, tWin);
-    const winBlendB = blendDetail(facadeCol, winColorB, tWin);
-    if (tCols <= 0.04) {
-      const stripLeft = facadeLeft + 2;
-      const stripW = Math.max(2, usableW - 4);
-      for (let f = 0; f < floors; f++) {
-        const wy = Math.round(topY + roofH + f * floorStep + floorStep * 0.18);
-        const winH = Math.max(1, Math.round(floorStep * 0.48));
-        if (wy + winH >= shopY) break;
-        ctx.fillStyle = f % 2 === 0 ? winBlendA : winBlendB;
-        ctx.fillRect(stripLeft, wy, stripW, winH);
-      }
-    } else {
-      const cols = 3;
-      const winW = Math.max(2, Math.round(usableW * 0.18));
-      const margin = Math.max(2, Math.round(usableW * 0.06));
-      const colStep = (usableW - margin * 2 - winW) / (cols - 1);
-      const gapBridgeA = blendDetail(winBlendA, facadeCol, tCols);
-      const gapBridgeB = blendDetail(winBlendB, facadeCol, tCols);
-      if (tCols < 0.96) {
-        const stripLeft = facadeLeft + 2;
-        const stripW = Math.max(2, usableW - 4);
-        for (let f = 0; f < floors; f++) {
-          const wy = Math.round(topY + roofH + f * floorStep + floorStep * 0.18);
-          const winH = Math.max(2, Math.round(floorStep * 0.48));
-          if (wy + winH >= shopY) break;
-          ctx.fillStyle = f % 2 === 0 ? gapBridgeA : gapBridgeB;
-          ctx.fillRect(stripLeft, wy, stripW, winH);
-        }
-      }
-      for (let f = 0; f < floors; f++) {
-        const wy = Math.round(topY + roofH + f * floorStep + floorStep * 0.18);
-        const winH = Math.max(2, Math.round(floorStep * 0.55));
-        if (wy + winH >= shopY) break;
-        for (let c = 0; c < cols; c++) {
-          const isLit = (c * 7 + f * 13 + variant) % 3 !== 0;
-          if (isLit) {
-            const wx = Math.round(facadeLeft + margin + c * colStep);
-            ctx.fillStyle = (c + f) % 2 === 0 ? winBlendA : winBlendB;
-            ctx.fillRect(wx, wy, winW, winH);
-          }
-        }
-      }
-    }
-
-    // Ground Floor Shopfront / Awning (progressive)
-    if (tShop > 0.04) {
-      const awnH = Math.max(2, Math.round(shopH * 0.28));
-      ctx.fillStyle = blendDetail(facadeCol, fogColor('#05030a', fogFactor, false), tShop);
-      ctx.fillRect(left, shopY, w, shopH);
-      ctx.fillStyle = blendDetail(facadeCol, fogColor(BUILDING_AWNING[v]!, fogFactor, true), tShop);
-      ctx.fillRect(left, shopY, w, awnH);
-
-      const shopMargin = Math.max(1, Math.round(usableW * 0.04));
-      const shopWindowW = Math.max(4, usableW - shopMargin * 2);
-      const shopWindowH = Math.max(2, shopH - awnH - 2);
-      ctx.fillStyle = blendDetail(facadeCol, fogColor('#fff4cc', fogFactor, true), tShop);
-      ctx.fillRect(facadeLeft + shopMargin, shopY + awnH + 1, shopWindowW, shopWindowH);
-    }
-
-    // Fine Near Details: Kanji blade sign glyphs + rooftop antenna & beacon
-    if (tFine > 0.04) {
-      if (signW >= 5 && signH >= 16) {
-        ctx.fillStyle = blendDetail(bladeBg, fogColor(BUILDING_SIGN_TEXT[v]!, fogFactor, true), tFine);
-        const charCount = Math.min(5, Math.floor(signH / (signW * 1.3)));
-        const charH = Math.max(2, Math.round(signW * 0.9));
-        for (let ch = 0; ch < charCount; ch++) {
-          const cy = signY + Math.round(signW * 0.3) + ch * Math.round(signW * 1.3);
-          ctx.fillRect(signX + 1, cy, signW - 2, Math.max(1, Math.round(charH * 0.35)));
-          ctx.fillRect(signX + Math.floor(signW * 0.35), cy, Math.max(1, Math.round(signW * 0.3)), charH);
-          ctx.fillRect(signX + 1, cy + charH - Math.max(1, Math.round(charH * 0.3)), signW - 2, Math.max(1, Math.round(charH * 0.3)));
-        }
-      }
-
-      const antH = Math.max(3, Math.round(h * 0.18));
-      const antX = side < 0 ? left + Math.round(w * 0.3) : left + Math.round(w * 0.7);
-      ctx.fillStyle = blendDetail(facadeCol, fogColor('#1b1035', fogFactor, false), tFine);
-      ctx.fillRect(antX, topY - antH, 1, antH);
-      ctx.fillStyle = blendDetail(facadeCol, fogColor('#ff0055', fogFactor, true), tFine);
-      ctx.fillRect(antX - 1, topY - antH - 1, 2, 2);
-    }
+    const signW = Math.max(2, Math.round(w * 0.15));
+    const signX = side < 0 ? frontX + frontW - Math.round(signW * 0.65) : frontX - Math.round(signW * 0.35);
+    ctx.fillRect(signX, bodyTopY + Math.round(bodyH * 0.14), signW, Math.max(4, Math.round(bodyH * 0.44)));
   } else if (archVariant === 1) {
-    // =========================================================================
-    // ARCHITECTURE 2: Shinjuku Cyber-Glass Skyscraper (Torre Vetrata Futuristica)
-    // =========================================================================
-    const w = Math.max(6, Math.round(3100 * ppu));
-    const h = Math.max(18, Math.round(9600 * ppu));
-    const topY = ry - h;
-    const left = side < 0 ? rx - w : rx;
-
-    const crownH = Math.max(4, Math.round(h * 0.26));
-    const setbackW = Math.max(1, Math.round(w * 0.15));
-    const crownLeft = side < 0 ? left + setbackW : left;
-    const crownW = w - setbackW;
-    const glassBodyCol = fogColor('#070a18', fogFactor, false);
-    const glassCyan = fogColor('#00f5d4', fogFactor, true);
-    const glassBlue = fogColor('#3a86ff', fogFactor, true);
-    const beaconRed = fogColor('#ff0055', fogFactor, true);
-
-    // Main dark corporate tower + crown accent (3 rects at far distance: ppu=0.006 -> h=58)
-    ctx.fillStyle = glassBodyCol;
-    ctx.fillRect(left, topY + crownH, w, h - crownH);
-    ctx.fillRect(crownLeft, topY, crownW, crownH);
-    ctx.fillStyle = glassCyan;
-    ctx.fillRect(crownLeft + Math.round(crownW * 0.2), topY + Math.round(crownH * 0.4), Math.max(2, Math.round(crownW * 0.6)), 2);
-
-    const tBands = detailFactor(h, 59, 102);
-    if (tBands <= 0.04) return;
-
-    // Structural Edge Trim (Cobalt Neon)
-    const trimCol = blendDetail(glassBodyCol, fogColor('#19284e', fogFactor, false), tBands);
-    ctx.fillStyle = trimCol;
-    const trimW = Math.max(1, Math.round(w * 0.05));
-    const straightTrimX = side < 0 ? left + w - trimW : left;
-    ctx.fillRect(straightTrimX, topY, trimW, h);
-    const setbackTrimX = side < 0 ? left : left + w - trimW;
-    ctx.fillRect(setbackTrimX, topY + crownH, trimW, h - crownH);
-    ctx.fillRect(side < 0 ? left : left + crownW, topY + crownH, setbackW, Math.max(1, Math.round(trimW * 0.6)));
-
-    // 6 Continuous Horizontal Illuminated Ribbon Windows (consistent vertical positions)
-    const bands = 6;
-    const padTop = Math.round(h * 0.04);
-    const padBottom = Math.round(h * 0.05);
-    const availH = h - crownH - padTop - padBottom;
-    const bandStep = availH / bands;
-    const bandLeft = left + Math.max(2, Math.round(w * 0.08));
-    const bandW = Math.max(2, w - Math.max(4, Math.round(w * 0.16)));
-    const tFine = isAtmospheric ? 0 : detailFactor(h, 118, 165);
-
-    const bandColA = blendDetail(glassBodyCol, glassCyan, tBands);
-    const bandColB = blendDetail(glassBodyCol, glassBlue, tBands);
-    const mullionCol = tFine > 0.04 ? blendDetail(bandColA, glassBodyCol, tFine) : glassBodyCol;
-
-    for (let b = 0; b < bands; b++) {
-      const by = Math.round(topY + crownH + padTop + b * bandStep);
-      const bandH = Math.max(2, Math.round(bandStep * 0.44));
-      if (by + bandH >= ry - Math.round(h * 0.04)) break;
-
-      ctx.fillStyle = b % 2 === 0 ? bandColA : bandColB;
-      ctx.fillRect(bandLeft, by, bandW, bandH);
-
-      if (tFine > 0.04) {
-        ctx.fillStyle = mullionCol;
-        for (let m = 1; m <= 3; m++) {
-          ctx.fillRect(bandLeft + Math.round(bandW * (m / 4)), by, 1, bandH);
-        }
-      }
-    }
-
-    // Crown logo, beacons & spire
-    if (tFine > 0.04) {
-      const logoSize = Math.max(3, Math.round(crownW * 0.24));
-      const logoX = Math.round(crownLeft + (crownW - logoSize) * 0.5);
-      const logoY = topY + Math.round((crownH - logoSize) * 0.45);
-      ctx.fillStyle = blendDetail(glassBodyCol, glassCyan, tFine);
-      ctx.fillRect(logoX, logoY, logoSize, logoSize);
-      ctx.fillStyle = blendDetail(glassCyan, fogColor('#ffffff', fogFactor, true), tFine);
-      ctx.fillRect(logoX + 1, logoY + 1, Math.max(1, logoSize - 2), Math.max(1, logoSize - 2));
-
-      ctx.fillStyle = blendDetail(glassBodyCol, beaconRed, tFine);
-      ctx.fillRect(crownLeft + 1, topY - 2, 2, 2);
-      ctx.fillRect(crownLeft + crownW - 3, topY - 2, 2, 2);
-
-      const spireX = Math.round(crownLeft + crownW * 0.5);
-      const spireH = Math.max(3, Math.round(h * 0.14));
-      ctx.fillStyle = blendDetail(glassBodyCol, glassBlue, tFine);
-      ctx.fillRect(spireX, topY - spireH, 1, spireH);
-      ctx.fillStyle = blendDetail(glassBodyCol, beaconRed, tFine);
-      ctx.fillRect(spireX - 1, topY - spireH - 1, 2, 2);
-    }
+    const crownW = Math.max(3, Math.round(frontW * 0.8));
+    const crownX = side < 0 ? frontX + frontW - crownW : frontX;
+    ctx.fillRect(crownX, bodyTopY + Math.round(bodyH * 0.12), crownW, Math.max(2, Math.round(bodyH * 0.04)));
   } else {
-    // =========================================================================
-    // ARCHITECTURE 3: Showa Retro Commercial Block with Rooftop Kanji Billboard & Fire Escapes
-    // =========================================================================
-    const w = Math.max(8, Math.round(4100 * ppu));
-    const h = Math.max(13, Math.round(6800 * ppu));
-    const topY = ry - h;
-    const left = side < 0 ? rx - w : rx;
-    const bodyCol = fogColor('#181024', fogFactor, false);
-    const amberCol = fogColor('#ffbe0b', fogFactor, true);
-    const amberAltCol = fogColor('#ff9e00', fogFactor, true);
-    const neonPink = fogColor('#ff007f', fogFactor, true);
-    const sillCol = fogColor('#2c1e40', fogFactor, false);
-
-    // Dark brick / concrete Showa building body + rooftop billboard block (consistent positions)
-    ctx.fillStyle = bodyCol;
-    ctx.fillRect(left, topY, w, h);
-
-    const boardW = Math.max(6, Math.round(w * 0.75));
-    const boardH = Math.max(4, Math.round(h * 0.28));
-    const boardGap = Math.max(2, Math.round(h * 0.05));
-    const boardY = topY - boardH - boardGap;
-    const boardX = left + Math.round((w - boardW) * 0.5);
-    ctx.fillStyle = neonPink;
-    ctx.fillRect(boardX, boardY, boardW, boardH);
-
-    const tWin = detailFactor(h, 43, 84);
-    if (tWin <= 0.04) return;
-
-    // Horizontal floor dividing sills (progressive)
-    ctx.fillStyle = blendDetail(bodyCol, sillCol, tWin);
-    for (let f = 1; f <= 4; f++) {
-      ctx.fillRect(left, topY + Math.round(h * (f / 5)), w, Math.max(1, Math.round(h * 0.025)));
-    }
-
-    const escapeW = Math.max(3, Math.round(w * 0.18));
-    const escapeX = side < 0 ? left + 2 : left + w - escapeW - 2;
-    const winZoneW = Math.max(4, w - escapeW - 8);
-    const winZoneLeft = side < 0 ? left + escapeW + 5 : left + 3;
-    const rows = 4;
-
-    const tCols = isAtmospheric ? 0 : detailFactor(h, 88, 124);
-    const tFine = isAtmospheric ? 0 : detailFactor(h, 108, 136);
-    const winMain = blendDetail(bodyCol, amberCol, tWin);
-    const winAlt = blendDetail(bodyCol, amberAltCol, tWin);
-
-    if (tCols <= 0.04) {
-      for (let r = 0; r < rows; r++) {
-        const floorBaseY = topY + Math.round(h * (r / 5));
-        const floorH = Math.round(h * 0.2);
-        const winH = Math.max(2, Math.round(floorH * 0.38));
-        const wy = floorBaseY + Math.round((floorH - winH) * 0.45);
-        ctx.fillStyle = r % 2 === 0 ? winMain : winAlt;
-        ctx.fillRect(winZoneLeft, wy, winZoneW, winH);
-      }
-    } else {
-      const cols = 3;
-      const winW = Math.max(2, Math.round(winZoneW * 0.22));
-      const colStep = (winZoneW - winW) / (cols - 1);
-      const acCol = tFine > 0.04 ? blendDetail(bodyCol, fogColor('#4a3e6b', fogFactor, false), tFine) : bodyCol;
-
-      if (tCols < 0.96) {
-        const stripColA = blendDetail(winMain, bodyCol, tCols);
-        const stripColB = blendDetail(winAlt, bodyCol, tCols);
-        for (let r = 0; r < rows; r++) {
-          const floorBaseY = topY + Math.round(h * (r / 5));
-          const floorH = Math.round(h * 0.2);
-          const winH = Math.max(2, Math.round(floorH * 0.38));
-          const wy = floorBaseY + Math.round((floorH - winH) * 0.45);
-          ctx.fillStyle = r % 2 === 0 ? stripColA : stripColB;
-          ctx.fillRect(winZoneLeft, wy, winZoneW, winH);
-        }
-      }
-
-      for (let r = 0; r < rows; r++) {
-        const floorBaseY = topY + Math.round(h * (r / 5));
-        const floorH = Math.round(h * 0.2);
-        const winH = Math.max(2, Math.round(floorH * 0.38));
-        const wy = floorBaseY + Math.round((floorH - winH) * 0.45);
-
-        for (let c = 0; c < cols; c++) {
-          const wx = Math.round(winZoneLeft + c * colStep);
-          ctx.fillStyle = (r + c) % 2 === 0 ? winMain : winAlt;
-          ctx.fillRect(wx, wy, winW, winH);
-
-          if (tFine > 0.04) {
-            const acW = Math.max(2, Math.round(winW * 0.65));
-            const acH = Math.max(1, Math.round(winH * 0.4));
-            const acX = wx + Math.round((winW - acW) * 0.5);
-            ctx.fillStyle = acCol;
-            ctx.fillRect(acX, wy + winH, acW, acH);
-          }
-        }
-      }
-    }
-
-    // Billboard inner face & glyphs + stilts + fire escape stairs
-    const tBoardInner = detailFactor(h, 68, 118);
-    if (tBoardInner > 0.04) {
-      if (tFine > 0.04) {
-        const stairCol = blendDetail(bodyCol, fogColor('#3a2d52', fogFactor, false), tFine);
-        ctx.fillStyle = stairCol;
-        for (let r = 0; r < rows; r++) {
-          const platY = topY + Math.round(h * 0.2) + r * Math.round(h * 0.19);
-          ctx.fillRect(escapeX, platY, escapeW, 2);
-          if (r < rows - 1) {
-            const nextPlatY = platY + Math.round(h * 0.19);
-            ctx.beginPath();
-            ctx.moveTo(escapeX, platY);
-            ctx.lineTo(escapeX + escapeW, nextPlatY);
-            ctx.strokeStyle = stairCol;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-          }
-        }
-
-        ctx.fillStyle = blendDetail(bodyCol, fogColor('#261b3d', fogFactor, false), tFine);
-        const stiltY = topY - boardGap;
-        ctx.fillRect(boardX + 2, stiltY, 2, boardGap);
-        ctx.fillRect(boardX + boardW - 4, stiltY, 2, boardGap);
-
-        ctx.fillStyle = blendDetail(neonPink, fogColor('#ffffff', fogFactor, true), tFine);
-        ctx.fillRect(boardX + 1, boardY + 1, boardW - 2, boardH - 2);
-        ctx.fillStyle = neonPink;
-        ctx.fillRect(boardX + 2, boardY + 2, boardW - 4, boardH - 4);
-      }
-
-      ctx.fillStyle = blendDetail(neonPink, fogColor('#ffe600', fogFactor, true), tBoardInner);
-      const kH = Math.max(2, Math.round(boardH * 0.55));
-      const ky = boardY + Math.round((boardH - kH) * 0.5);
-      ctx.fillRect(boardX + Math.round(boardW * 0.12), ky, Math.round(boardW * 0.16), kH);
-      ctx.fillRect(boardX + Math.round(boardW * 0.38), ky, Math.round(boardW * 0.22), kH);
-      ctx.fillRect(boardX + Math.round(boardW * 0.68), ky, Math.round(boardW * 0.18), kH);
-    }
+    const boardW = Math.max(4, Math.round(frontW * 0.84));
+    const boardH = Math.max(3, Math.round(topReserve * 0.72));
+    const boardX = frontX + Math.round((frontW - boardW) * 0.5);
+    ctx.fillRect(boardX, topY + 1, boardW, boardH);
   }
 }
 
@@ -1235,57 +881,31 @@ function drawPhonebooth(
   x: number,
   y: number,
   ppu: number,
+  side: number,
   fogFactor = 0,
 ): void {
-  const w = Math.max(3, Math.round(900 * ppu));
-  const h = Math.max(5, Math.round(2500 * ppu));
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'phonebooth',
+    0,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
+  }
+
+  const dims = FURNITURE_PROP_DIMS.phonebooth;
+  const w = Math.max(3, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(5, Math.round(dims.worldHeight * ppu));
   const left = Math.round(x - w * 0.5);
   const topY = Math.round(y - h);
-  const frameCol = fogColor('#181b29', fogFactor, false);
-  const headerCol = fogColor('#00f5d4', fogFactor, true);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-  const tNear = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
-
-  if (tNear > 0.35 && fogFactor < 0.5) {
-    ctx.fillStyle = 'rgba(8, 2, 20, 0.45)';
-    ctx.fillRect(left - 1, y - 1, w + 2, Math.max(2, Math.round(h * 0.05)));
-  }
-
-  ctx.fillStyle = frameCol;
+  ctx.fillStyle = fogColor('#1e2336', fogFactor, false);
   ctx.fillRect(left, topY, w, h);
-
-  const glassPad = Math.max(1, Math.round(w * 0.12));
-  const glassX = left + glassPad;
-  const glassY = topY + Math.max(2, Math.round(h * 0.08));
-  const glassW = Math.max(2, w - glassPad * 2);
-  const glassH = Math.max(3, Math.round(h * 0.78));
-
-  ctx.fillStyle = isAtmospheric
-    ? headerCol
-    : fogFactor > 0.35
-      ? blendDetail(frameCol, headerCol, 0.45)
-      : 'rgba(0, 245, 212, 0.35)';
-  ctx.fillRect(glassX, glassY, glassW, glassH);
-
-  if (tNear > 0.04 && glassW >= 5 && glassH >= 12) {
-    const shelfY = glassY + Math.round(glassH * 0.55);
-    ctx.fillStyle = blendDetail(frameCol, fogColor('#0a0d18', fogFactor, false), tNear);
-    ctx.fillRect(glassX, shelfY, glassW, Math.max(1, Math.round(h * 0.04)));
-
-    const phoneW = Math.max(2, Math.round(glassW * 0.55));
-    const phoneH = Math.max(3, Math.round(glassH * 0.28));
-    ctx.fillStyle = blendDetail(frameCol, fogColor('#00a878', fogFactor, true), tNear);
-    ctx.fillRect(Math.round(glassX + (glassW - phoneW) * 0.5), shelfY - phoneH, phoneW, phoneH);
-
-    ctx.fillStyle = blendDetail(frameCol, fogColor('#024d38', fogFactor, false), tNear);
-    ctx.fillRect(Math.round(glassX + (glassW - phoneW) * 0.5 - 1), shelfY - phoneH + 1, 1, phoneH - 1);
-
-    ctx.fillStyle = blendDetail(headerCol, fogColor('#fff6cc', fogFactor, true), tNear);
-    ctx.fillRect(Math.round(left + w * 0.3), glassY + 1, Math.max(2, Math.round(w * 0.4)), 1);
-  }
-
-  ctx.fillStyle = headerCol;
-  ctx.fillRect(left + 1, topY + 1, w - 2, Math.max(1, Math.round(h * 0.05)));
+  ctx.fillStyle = fogColor('#00f5d4', fogFactor, true);
+  ctx.fillRect(left + 1, topY + 1, Math.max(1, w - 2), Math.max(1, Math.round(h * 0.12)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1801,164 +1421,59 @@ function drawVMS(
   x: number,
   y: number,
   ppu: number,
+  side: number,
   variant: number,
   beatPulse: number,
   fogFactor = 0,
 ): void {
-  const w = Math.max(12, Math.round(3600 * ppu));
-  const h = Math.max(5, Math.round(1600 * ppu));
-  const legH = Math.max(3, Math.round(2200 * ppu));
+  const fogBand = quantizeFogBand(fogFactor);
+  const v = ((variant % 4) + 4) % 4;
+  const frame = getFurnitureSprite(
+    'vms',
+    v,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    // 2 lightweight beat-alternating hazard beacons on top corners
+    if (fogBand < 2) {
+      const drawW = Math.round(frame.worldWidth * ppu);
+      const drawH = Math.round(frame.worldHeight * ppu);
+      const destX = Math.round(x - drawW * frame.anchorX);
+      const destY = Math.round(y - drawH * frame.anchorY);
+      const flashA = beatPulse > 0.4;
+      const bR = Math.max(2, Math.round(drawW * 0.045));
+      const bY = destY + Math.max(1, Math.round(drawH * 0.02));
+      const frontX = side < 0 ? destX : destX + Math.round(drawW * 0.1);
+      const frontW = Math.round(drawW * 0.9);
+      ctx.fillStyle = flashA ? VMS_LED_BRIGHT : VMS_LED_AMBER;
+      ctx.fillRect(frontX + 2, bY, bR, bR);
+      ctx.fillStyle = !flashA ? VMS_LED_BRIGHT : VMS_LED_AMBER;
+      ctx.fillRect(frontX + frontW - bR - 2, bY, bR, bR);
+    }
+    return;
+  }
+
+  const dims = FURNITURE_PROP_DIMS.vms;
+  const w = Math.max(8, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(4, Math.round(dims.worldHeight * 0.39 * ppu));
+  const legH = Math.max(3, Math.round(dims.worldHeight * 0.55 * ppu));
   const legW = Math.max(1, Math.round(110 * ppu));
   const left = Math.round(x - w * 0.5);
   const topY = Math.round(y - legH - h);
 
-  const steelCol = fogColor(GANTRY_STEEL, fogFactor, false);
-  const frameCol = fogColor(VMS_FRAME, fogFactor, false);
-  const darkScreen = fogColor('#220b08', fogFactor, false);
-  const amberFace = fogColor(VMS_LED_AMBER, fogFactor, true);
-  const brightFace = fogColor(VMS_LED_BRIGHT, fogFactor, true);
-
-  // Support posts (inset inside outer panel width so both legs stay well clear of the road edge)
-  ctx.fillStyle = steelCol;
+  ctx.fillStyle = fogColor(GANTRY_STEEL, fogFactor, false);
   ctx.fillRect(Math.round(x - w * 0.28), y - legH, legW, legH);
   ctx.fillRect(Math.round(x + w * 0.28 - legW), y - legH, legW, legH);
 
-  // Outer display casing
-  ctx.fillStyle = frameCol;
+  ctx.fillStyle = fogColor(VMS_FRAME, fogFactor, false);
   ctx.fillRect(left, topY, w, h);
 
-  // Dim amber matrix grid
-  const pad = Math.max(1, Math.round(w * 0.04));
-  const innerX = left + pad;
-  const innerY = topY + pad;
-  const innerW = w - pad * 2;
-  const innerH = h - pad * 2;
-  ctx.fillStyle = darkScreen;
-  ctx.fillRect(innerX, innerY, innerW, innerH);
-
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-  const tDetail = isAtmospheric ? 0 : detailFactor(innerW, 9, 26);
-  const tBeacon = isAtmospheric ? 0 : detailFactor(w, 16, 28);
-  const tLine2 = isAtmospheric ? 0 : detailFactor(innerW, 13, 28);
-  if (tDetail <= 0.04) {
-    ctx.fillStyle = amberFace;
-    ctx.fillRect(
-      innerX + 2,
-      innerY + Math.round(innerH * 0.25),
-      Math.max(2, innerW - 4),
-      Math.max(1, Math.round(innerH * 0.42)),
-    );
-    return;
-  }
-
-  const ledAmber = amberFace;
-  const ledBright = blendDetail(amberFace, brightFace, tDetail);
-  const flashA = beatPulse > 0.4;
-
-  // Progressive twin hazard beacons on top corners (smooth emergence from frame casing)
-  if (tBeacon > 0.04) {
-    const beaconR = Math.max(2, Math.round(w * 0.05));
-    ctx.fillStyle = blendDetail(frameCol, flashA ? ledBright : ledAmber, tBeacon);
-    ctx.fillRect(left + 2, topY - beaconR, beaconR, beaconR);
-    ctx.fillStyle = blendDetail(frameCol, !flashA ? ledBright : ledAmber, tBeacon);
-    ctx.fillRect(left + w - beaconR - 2, topY - beaconR, beaconR, beaconR);
-  }
-
-  // Amber LED Matrix Glyphs
-  const textH = Math.max(2, Math.round(innerH * 0.32));
-  const line1Y = innerY + Math.round(innerH * 0.16);
-  const line2Y = innerY + Math.round(innerH * 0.55);
-  const line2Color = blendDetail(darkScreen, ledBright, tLine2);
-
-  if (innerW >= 16 && innerH >= 6) {
-    ctx.fillStyle = ledAmber;
-    const v = variant % 4;
-
-    if (v === 0) {
-      // --- TEST MESSAGE: MESSAGGIO DI PROVA / TEST IN CORSO ---
-      if (innerW >= 32 && innerH >= 12) {
-        ctx.fillStyle = flashA ? ledBright : ledAmber;
-        // Pixel matrix letters: P R O V A
-        const charW = Math.max(2, Math.round(innerW * 0.08));
-        const charH = textH;
-        const charGap = Math.max(1, Math.round(charW * 0.4));
-        const totalW = 5 * charW + 4 * charGap;
-        let cx = innerX + Math.round((innerW - totalW) * 0.5);
-
-        // P
-        ctx.fillRect(cx, line1Y, charW, charH);
-        ctx.fillRect(cx, line1Y, charW, Math.max(1, Math.round(charH * 0.3)));
-        ctx.fillRect(cx, line1Y + Math.round(charH * 0.4), charW, Math.max(1, Math.round(charH * 0.25)));
-        cx += charW + charGap;
-        // R
-        ctx.fillRect(cx, line1Y, charW, charH);
-        ctx.fillRect(cx, line1Y, charW, Math.max(1, Math.round(charH * 0.3)));
-        ctx.fillRect(cx, line1Y + Math.round(charH * 0.4), charW, Math.max(1, Math.round(charH * 0.25)));
-        cx += charW + charGap;
-        // O
-        ctx.fillRect(cx, line1Y, charW, charH);
-        ctx.fillStyle = darkScreen;
-        ctx.fillRect(cx + 1, line1Y + 1, Math.max(1, charW - 2), Math.max(1, charH - 2));
-        ctx.fillStyle = flashA ? ledBright : ledAmber;
-        cx += charW + charGap;
-        // V
-        ctx.fillRect(cx, line1Y, 1, charH);
-        ctx.fillRect(cx + charW - 1, line1Y, 1, charH);
-        ctx.fillRect(cx + Math.round(charW * 0.5), line1Y + charH - 1, 1, 1);
-        cx += charW + charGap;
-        // A
-        ctx.fillRect(cx, line1Y, charW, charH);
-        ctx.fillRect(cx + 1, line1Y + Math.round(charH * 0.3), Math.max(1, charW - 2), Math.max(1, charH * 0.4));
-        ctx.fillStyle = darkScreen;
-        ctx.fillRect(cx + 1, line1Y + 1, Math.max(1, charW - 2), Math.max(1, Math.round(charH * 0.3)));
-        ctx.fillStyle = flashA ? ledBright : ledAmber;
-
-        // Line 2: TEST IN CORSO
-        ctx.fillStyle = line2Color;
-        const testBarW = Math.max(4, Math.round(innerW * 0.65));
-        ctx.fillRect(innerX + Math.round((innerW - testBarW) * 0.5), line2Y, testBarW, textH);
-      } else {
-        ctx.fillRect(innerX + 2, line1Y, Math.max(4, Math.round(innerW * 0.82)), textH);
-        if (tLine2 > 0.04) {
-          ctx.fillStyle = line2Color;
-          ctx.fillRect(innerX + 3, line2Y, Math.max(4, Math.round(innerW * 0.55)), textH);
-        }
-      }
-    } else if (v === 1) {
-      // GROOVE AHEAD / 120 BPM
-      ctx.fillRect(innerX + 3, line1Y, Math.max(4, Math.round(innerW * 0.75)), textH);
-      if (tLine2 > 0.04) {
-        ctx.fillStyle = line2Color;
-        ctx.fillRect(innerX + 4, line2Y, Math.max(4, Math.round(innerW * 0.5)), textH);
-      }
-    } else if (v === 2) {
-      // TOFU WARNING / NO SPILL
-      ctx.fillRect(innerX + 3, line1Y, Math.max(4, Math.round(innerW * 0.8)), textH);
-      if (tLine2 > 0.04) {
-        ctx.fillStyle = line2Color;
-        ctx.fillRect(innerX + 4, line2Y, Math.max(4, Math.round(innerW * 0.6)), textH);
-      }
-    } else {
-      // RADIO 88.4 / CASSETTE ON
-      ctx.fillRect(innerX + 3, line1Y, Math.max(4, Math.round(innerW * 0.65)), textH);
-      if (tLine2 > 0.04) {
-        ctx.fillStyle = line2Color;
-        ctx.fillRect(innerX + 4, line2Y, Math.max(4, Math.round(innerW * 0.85)), textH);
-      }
-    }
-  } else {
-    ctx.fillStyle = ledAmber;
-    ctx.fillRect(
-      innerX + 2,
-      innerY + Math.round(innerH * 0.25),
-      Math.max(2, innerW - 4),
-      Math.max(1, Math.round(innerH * 0.42)),
-    );
-    if (tLine2 > 0.04) {
-      ctx.fillStyle = line2Color;
-      ctx.fillRect(innerX + 3, line2Y, Math.max(2, Math.round(innerW * 0.55)), Math.max(1, Math.round(innerH * 0.25)));
-    }
-  }
+  const pad = Math.max(1, Math.round(w * 0.06));
+  ctx.fillStyle = fogColor(beatPulse > 0.4 ? VMS_LED_BRIGHT : VMS_LED_AMBER, fogFactor, true);
+  ctx.fillRect(left + pad, topY + pad, Math.max(2, w - pad * 2), Math.max(2, Math.round((h - pad * 2) * 0.55)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1969,96 +1484,54 @@ function drawChevron(
   x: number,
   y: number,
   ppu: number,
-  _side: number,
+  side: number,
   variant = 0,
   beatPulse = 0,
   beatIndex = 0,
   fogFactor = 0,
 ): void {
-  const isLeft = variant % 2 === 1;
+  const isLeft = (((variant % 2) + 2) % 2) === 1;
   const seq = Math.floor(variant / 2);
   const k = ((beatIndex % 4) + 4) % 4;
   const isChaseLit = seq % 4 === k && beatPulse > 0.15;
+  const spriteVar = (isChaseLit ? 2 : 0) + (isLeft ? 1 : 0);
 
-  // Japanese-style delineator board (矢羽根): tall-ish single-arrow board on single post
-  const w = Math.max(5, Math.round(950 * ppu));
-  const h = Math.max(6, Math.round(1350 * ppu));
-  const postH = Math.max(3, Math.round(1200 * ppu));
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'chevron',
+    spriteVar,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
+  }
+
+  const dims = FURNITURE_PROP_DIMS.chevron;
+  const w = Math.max(4, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(4, Math.round(dims.worldHeight * 0.56 * ppu));
+  const postH = Math.max(3, Math.round(dims.worldHeight * 0.44 * ppu));
   const postW = Math.max(1, Math.round(75 * ppu));
   const rx = Math.round(x);
   const left = Math.round(rx - w * 0.5);
   const topY = Math.round(y - postH - h);
 
-  // Neon trim (Cyan for Left turn, Magenta for Right turn, White if chase-lit)
-  const neonColor = fogColor(isChaseLit ? '#ffffff' : isLeft ? CHEVRON_CYAN : CHEVRON_MAGENTA, fogFactor, true);
-  const bgCol = fogColor(CHEVRON_BG, fogFactor, false);
-
-  // Single steel support post & black sign board
+  const neonColor = fogColor(
+    isChaseLit ? '#ffffff' : isLeft ? CHEVRON_CYAN : CHEVRON_MAGENTA,
+    fogFactor,
+    true,
+  );
   ctx.fillStyle = fogColor('#26203a', fogFactor, false);
   ctx.fillRect(Math.round(rx - postW * 0.5), y - postH, postW, postH);
-  ctx.fillStyle = bgCol;
+  ctx.fillStyle = fogColor(CHEVRON_BG, fogFactor, false);
   ctx.fillRect(left, topY, w, h);
 
-  // Smooth transition from compact center mark to bordered arrow
-  const tArrow = detailFactor(w, 9, 16);
-  if (tArrow <= 0.04) {
-    ctx.fillStyle = neonColor;
-    const markW = Math.max(2, Math.round(w * 0.55));
-    const markH = Math.max(2, Math.round(h * 0.45));
-    ctx.fillRect(Math.round(rx - markW * 0.5), topY + Math.round((h - markH) * 0.5), markW, markH);
-    return;
-  }
-
-  // Post footing / guardrail clamp
-  if (tArrow > 0.45) {
-    ctx.fillStyle = blendDetail(bgCol, fogColor('#140d24', fogFactor, false), tArrow);
-    ctx.fillRect(Math.round(rx - postW * 1.2), y - 2, Math.max(3, Math.round(postW * 2.4)), 2);
-  }
-
-  ctx.fillStyle = blendDetail(bgCol, neonColor, tArrow);
-  ctx.fillRect(left, topY, w, 1);
-  ctx.fillRect(left, topY + h - 1, w, 1);
-  ctx.fillRect(left, topY, 1, h);
-  ctx.fillRect(left + w - 1, topY, 1, h);
-
   ctx.fillStyle = neonColor;
-
-  // Big Single Japanese-style Chevron Arrow (矢羽根)
-  const arrowPadX = Math.max(1, Math.round(w * 0.16));
-  const arrowPadY = Math.max(1, Math.round(h * 0.18));
-  const thick = Math.max(1, Math.round(w * 0.28));
-  const cy = topY + Math.round(h * 0.5);
-
-  ctx.beginPath();
-  if (!isLeft) {
-    // Arrow pointing RIGHT (>)
-    const tipX = left + w - arrowPadX;
-    const baseOuterX = left + arrowPadX;
-    const baseInnerX = baseOuterX + thick;
-    const innerTipX = tipX - thick;
-
-    ctx.moveTo(baseOuterX, topY + arrowPadY);
-    ctx.lineTo(baseInnerX, topY + arrowPadY);
-    ctx.lineTo(tipX, cy);
-    ctx.lineTo(baseInnerX, topY + h - arrowPadY);
-    ctx.lineTo(baseOuterX, topY + h - arrowPadY);
-    ctx.lineTo(innerTipX, cy);
-  } else {
-    // Arrow pointing LEFT (<)
-    const tipX = left + arrowPadX;
-    const baseOuterX = left + w - arrowPadX;
-    const baseInnerX = baseOuterX - thick;
-    const innerTipX = tipX + thick;
-
-    ctx.moveTo(baseOuterX, topY + arrowPadY);
-    ctx.lineTo(baseInnerX, topY + arrowPadY);
-    ctx.lineTo(tipX, cy);
-    ctx.lineTo(baseInnerX, topY + h - arrowPadY);
-    ctx.lineTo(baseOuterX, topY + h - arrowPadY);
-    ctx.lineTo(innerTipX, cy);
-  }
-  ctx.closePath();
-  ctx.fill();
+  const markW = Math.max(2, Math.round(w * 0.55));
+  const markH = Math.max(2, Math.round(h * 0.45));
+  ctx.fillRect(Math.round(rx - markW * 0.5), topY + Math.round((h - markH) * 0.5), markW, markH);
 }
 
 // ---------------------------------------------------------------------------
@@ -2398,193 +1871,34 @@ function drawSign(
   variant: number,
   fogFactor = 0,
 ): void {
-  const v = variant % 3;
-  const postH = Math.max(4, Math.round(2200 * ppu));
-  const postW = Math.max(1, Math.round(75 * ppu));
-  const rx = Math.round(x);
-  const groundY = Math.round(y);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-
-  // Galvanized steel post
-  ctx.fillStyle = fogColor('#4a3e6b', fogFactor, false);
-  ctx.fillRect(Math.round(rx - postW * 0.5), groundY - postH, postW, postH);
-
-  // Smooth fog-aware detail progression for internal sign glyphs & subplates
-  const postCol = fogColor('#4a3e6b', fogFactor, false);
-  const redFace = fogColor('#e63946', fogFactor, true);
-  const greenFace = fogColor('#006b47', fogFactor, true);
-  const yellowFace = fogColor('#ffcc00', fogFactor, true);
-  const whiteCol = fogColor('#ffffff', fogFactor, true);
-  const darkInk = fogColor('#080414', fogFactor, false);
-  const navyInk = fogColor('#0b1d3a', fogFactor, false);
-  const subDark = fogColor('#1b1428', fogFactor, false);
-
-  const tSignDetail = isAtmospheric ? 0 : detailFactor(postH, 18, 36);
-  const tGlyphDetail = isAtmospheric ? 0 : detailFactor(postH, 24, 42);
-  if (tSignDetail <= 0.04) {
-    const sw = v === 1 ? Math.max(5, Math.round(1800 * ppu)) : Math.max(4, Math.round(1200 * ppu));
-    const sh = v === 1 ? Math.max(3, Math.round(1200 * ppu)) : sw;
-    ctx.fillStyle = v === 0 ? redFace : v === 1 ? greenFace : yellowFace;
-    ctx.fillRect(Math.round(rx - sw * 0.5), groundY - postH - sh, sw, sh);
+  const v = ((variant % 3) + 3) % 3;
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'sign',
+    v,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
     return;
   }
 
-  // Post footing / guardrail clamp
-  if (tSignDetail > 0.35) {
-    ctx.fillStyle = fogColor('#26203a', fogFactor, false);
-    ctx.fillRect(Math.round(rx - postW * 1.2), groundY - 2, Math.max(3, Math.round(postW * 2.4)), 2);
-  }
+  const dims = SIGN_VARIANT_DIMS[v]!;
+  const w = Math.max(4, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(5, Math.round(dims.worldHeight * ppu));
+  const postH = Math.max(3, Math.round(h * 0.72));
+  const postW = Math.max(1, Math.round(75 * ppu));
+  const rx = Math.round(x);
+  const groundY = Math.round(y);
 
-  if (v === 0) {
-    // --- Variant 0: Japanese Speed Limit 80 Sign (Cartello Circolare Limite 80) ---
-    const diam = Math.max(4, Math.round(1150 * ppu));
-    const r = Math.round(diam * 0.5);
-    const signCenterY = groundY - postH - r;
+  ctx.fillStyle = fogColor('#4a3e6b', fogFactor, false);
+  ctx.fillRect(Math.round(rx - postW * 0.5), groundY - postH, postW, postH);
 
-    // Outer crimson red border ring
-    ctx.fillStyle = redFace;
-    ctx.beginPath();
-    ctx.arc(rx, signCenterY, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner pure white disc
-    const innerR = Math.max(1, Math.round(r * 0.72));
-    const innerWhite = blendDetail(redFace, whiteCol, tSignDetail);
-    ctx.fillStyle = innerWhite;
-    ctx.beginPath();
-    ctx.arc(rx, signCenterY, innerR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Blue numerals "80"
-    if (diam >= 8 && tGlyphDetail > 0.04) {
-      ctx.fillStyle = blendDetail(innerWhite, navyInk, tGlyphDetail);
-      const numH = Math.max(2, Math.round(diam * 0.38));
-      const numW = Math.max(1, Math.round(diam * 0.18));
-      // Digit 8
-      ctx.fillRect(Math.round(rx - numW - 1), Math.round(signCenterY - numH * 0.5), numW, numH);
-      // Digit 0
-      ctx.fillRect(Math.round(rx + 1), Math.round(signCenterY - numH * 0.5), numW, numH);
-      ctx.fillStyle = innerWhite;
-      ctx.fillRect(Math.round(rx - numW), Math.round(signCenterY - numH * 0.25), Math.max(1, numW - 2), 1);
-      ctx.fillRect(Math.round(rx + 2), Math.round(signCenterY - numH * 0.25), Math.max(1, numW - 2), Math.max(1, numH - 2));
-    }
-
-    // Lower white auxiliary sub-plate (Japanese zone indicator)
-    if (tSignDetail > 0.2) {
-      const subW = Math.max(3, Math.round(diam * 0.75));
-      const subH = Math.max(2, Math.round(diam * 0.3));
-      const subY = signCenterY + r + 1;
-      const subWhite = blendDetail(postCol, whiteCol, tSignDetail);
-      ctx.fillStyle = blendDetail(postCol, subDark, tSignDetail);
-      ctx.fillRect(Math.round(rx - subW * 0.5 - 1), subY - 1, subW + 2, subH + 2);
-      ctx.fillStyle = subWhite;
-      ctx.fillRect(Math.round(rx - subW * 0.5), subY, subW, subH);
-      if (tGlyphDetail > 0.04) {
-        ctx.fillStyle = blendDetail(subWhite, navyInk, tGlyphDetail);
-        ctx.fillRect(Math.round(rx - subW * 0.35), subY + Math.round(subH * 0.35), Math.round(subW * 0.7), Math.max(1, Math.round(subH * 0.25)));
-      }
-    }
-
-  } else if (v === 1) {
-    // --- Variant 1: Shuto Expressway Directional Exit Sign (Cartello Verde di Uscita) ---
-    const signW = Math.max(6, Math.round(1800 * ppu));
-    const signH = Math.max(4, Math.round(1200 * ppu));
-    const signLeft = Math.round(rx - signW * 0.5);
-    const signTop = groundY - postH - signH;
-
-    // Sign frame & green face
-    ctx.fillStyle = blendDetail(greenFace, darkInk, tSignDetail);
-    ctx.fillRect(signLeft - 1, signTop - 1, signW + 2, signH + 2);
-    ctx.fillStyle = greenFace;
-    ctx.fillRect(signLeft, signTop, signW, signH);
-
-    // White perimeter border
-    const borderCol = blendDetail(greenFace, whiteCol, tSignDetail);
-    ctx.fillStyle = borderCol;
-    ctx.fillRect(signLeft, signTop, signW, 1);
-    ctx.fillRect(signLeft, signTop + signH - 1, signW, 1);
-    ctx.fillRect(signLeft, signTop, 1, signH);
-    ctx.fillRect(signLeft + signW - 1, signTop, 1, signH);
-
-    if (signW >= 12 && signH >= 8 && tGlyphDetail > 0.04) {
-      const glyphCol = blendDetail(greenFace, whiteCol, tGlyphDetail);
-      // White Route shield "C1" (Shuto Inner Loop)
-      const shieldW = Math.max(3, Math.round(signW * 0.3));
-      const shieldH = Math.max(3, Math.round(signH * 0.42));
-      ctx.fillStyle = glyphCol;
-      ctx.fillRect(signLeft + 2, signTop + 2, shieldW, shieldH);
-      ctx.fillStyle = greenFace;
-      ctx.fillRect(signLeft + 3, signTop + 3, shieldW - 2, shieldH - 2);
-
-      // Destination text lines
-      ctx.fillStyle = glyphCol;
-      const textX = signLeft + shieldW + 4;
-      const textW = Math.max(2, signLeft + signW - textX - 2);
-      ctx.fillRect(textX, signTop + 3, textW, Math.max(1, Math.round(signH * 0.2)));
-      ctx.fillRect(textX, signTop + Math.round(signH * 0.35), Math.round(textW * 0.7), Math.max(1, Math.round(signH * 0.16)));
-
-      // Diagonal exit arrow (↖ or ↗ based on side)
-      const arrowY = signTop + Math.round(signH * 0.6);
-      const arrowX = side < 0 ? signLeft + 3 : signLeft + signW - 5;
-      ctx.fillRect(arrowX, arrowY, 2, Math.max(2, Math.round(signH * 0.3)));
-      ctx.fillRect(arrowX - (side < 0 ? 0 : 2), arrowY, 3, 1);
-    }
-
-  } else {
-    // --- Variant 2: Curve Hazard Warning Diamond (Rombo Giallo Pericolo) ---
-    const diam = Math.max(4, Math.round(1300 * ppu));
-    const r = Math.round(diam * 0.5);
-    const signCenterY = groundY - postH - r;
-
-    // Diamond polygon (rotated square)
-    ctx.fillStyle = blendDetail(yellowFace, darkInk, tSignDetail);
-    ctx.beginPath();
-    ctx.moveTo(rx, signCenterY - r - 1);
-    ctx.lineTo(rx + r + 1, signCenterY);
-    ctx.lineTo(rx, signCenterY + r + 1);
-    ctx.lineTo(rx - r - 1, signCenterY);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = yellowFace; // Caution Yellow
-    ctx.beginPath();
-    ctx.moveTo(rx, signCenterY - r);
-    ctx.lineTo(rx + r, signCenterY);
-    ctx.lineTo(rx, signCenterY + r);
-    ctx.lineTo(rx - r, signCenterY);
-    ctx.closePath();
-    ctx.fill();
-
-    // Black directional curve arrow glyph (↱ for right curve when on left shoulder, ↰ for left curve)
-    if (diam >= 8 && tGlyphDetail > 0.04) {
-      ctx.fillStyle = blendDetail(yellowFace, darkInk, tGlyphDetail);
-      const turnDir = side < 0 ? 1 : -1;
-      const stemW = Math.max(2, Math.round(diam * 0.14));
-      const stemX = Math.round(rx - turnDir * diam * 0.08 - stemW * 0.5);
-      const stemTopY = Math.round(signCenterY - r * 0.26);
-      const stemBotY = Math.round(signCenterY + r * 0.48);
-
-      // Vertical entry shaft
-      ctx.fillRect(stemX, stemTopY, stemW, Math.max(2, stemBotY - stemTopY));
-
-      // Horizontal turn arm bending into the upcoming curve direction
-      const bendW = Math.max(2, Math.round(r * 0.42));
-      const bendX = turnDir > 0 ? stemX : Math.round(stemX + stemW - bendW);
-      ctx.fillRect(bendX, stemTopY, bendW, stemW);
-
-      // Triangular arrowhead pointing in turnDir
-      const headBaseX = turnDir > 0 ? bendX + bendW - 1 : bendX + 1;
-      const headTipX = headBaseX + turnDir * Math.max(3, Math.round(r * 0.34));
-      const headCenterY = stemTopY + Math.round(stemW * 0.5);
-      const headHalfH = Math.max(2, Math.round(r * 0.24));
-      ctx.beginPath();
-      ctx.moveTo(headBaseX, headCenterY - headHalfH);
-      ctx.lineTo(headTipX, headCenterY);
-      ctx.lineTo(headBaseX, headCenterY + headHalfH);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
+  const faceH = Math.max(3, h - postH + Math.round(h * 0.1));
+  ctx.fillStyle = fogColor(v === 0 ? '#e63946' : v === 1 ? '#006b47' : '#ffcc00', fogFactor, true);
+  ctx.fillRect(Math.round(rx - w * 0.5), groundY - h, w, faceH);
 }
 
 // ---------------------------------------------------------------------------
@@ -2595,75 +1909,33 @@ function drawKiosk(
   x: number,
   y: number,
   ppu: number,
-  _side: number,
+  side: number,
   variant: number,
   fogFactor = 0,
 ): void {
-  if (ppu <= 0 || !Number.isFinite(ppu)) return;
+  const v = ((variant % 3) + 3) % 3;
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'kiosk',
+    v,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
+  }
 
-  const w = Math.max(6, Math.round(2800 * ppu));
-  const h = Math.max(8, Math.round(2600 * ppu));
+  const dims = FURNITURE_PROP_DIMS.kiosk;
+  const w = Math.max(6, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(6, Math.round(dims.worldHeight * ppu));
   const left = Math.round(x - w * 0.5);
   const topY = Math.round(y - h);
-  const v = Math.abs(variant) % 3;
-  const bodyCol = fogColor(v === 1 ? '#1c1230' : '#140c22', fogFactor, false);
-  const awnCol = fogColor(v === 0 ? '#ff007f' : v === 1 ? '#00bbf9' : '#ffaa00', fogFactor, true);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-  const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
-
-  if (w >= 8 && tDetail > 0.45 && fogFactor < 0.5) {
-    ctx.fillStyle = 'rgba(255, 200, 100, 0.25)';
-    ctx.fillRect(left - 4, y - 2, w + 8, Math.max(2, Math.round(h * 0.1)));
-  }
-
-  ctx.fillStyle = bodyCol;
+  ctx.fillStyle = fogColor(v === 1 ? '#1f1438' : '#160d29', fogFactor, false);
   ctx.fillRect(left, topY, w, h);
-
-  const awH = Math.max(2, Math.round(h * 0.22));
-  const awY = topY + Math.max(1, Math.round(h * 0.1));
-  const awOverhang = Math.max(1, Math.round(w * 0.06));
-  const awLeft = left - awOverhang;
-  const awW = w + awOverhang * 2;
-
-  ctx.fillStyle = awnCol;
-  ctx.fillRect(awLeft, awY, awW, awH);
-
-  if (tDetail <= 0.04) return;
-
-  if (w >= 14 && awH >= 4 && tDetail > 0.35) {
-    ctx.fillStyle = blendDetail(awnCol, fogColor('#ffffff', fogFactor, true), tDetail);
-    const stripeW = Math.max(2, Math.round(awW * 0.12));
-    const stripeCount = Math.floor(awW / (stripeW * 2));
-    for (let i = 0; i < stripeCount; i++) {
-      ctx.fillRect(awLeft + i * (stripeW * 2), awY, stripeW, awH);
-    }
-  }
-
-  const winPadX = Math.max(2, Math.round(w * 0.12));
-  const winW = Math.max(3, w - winPadX * 2);
-  const winH = Math.max(3, Math.round(h * 0.38));
-  const winY = awY + awH + Math.max(1, Math.round(h * 0.04));
-
-  ctx.fillStyle = blendDetail(bodyCol, fogColor('#fff4cc', fogFactor, true), tDetail);
-  ctx.fillRect(left + winPadX, winY, winW, winH);
-
-  if (winW >= 10 && winH >= 6 && tDetail > 0.45) {
-    ctx.fillStyle = fogColor('#1c0f2e', fogFactor, false);
-    ctx.fillRect(left + winPadX, winY + winH - Math.max(2, Math.round(winH * 0.3)), winW, Math.max(2, Math.round(winH * 0.3)));
-    ctx.fillStyle = fogColor('#ff2a6d', fogFactor, true);
-    ctx.fillRect(left + winPadX + 2, winY + winH - Math.max(4, Math.round(winH * 0.6)), Math.max(2, Math.round(winW * 0.25)), Math.max(2, Math.round(winH * 0.3)));
-    ctx.fillStyle = fogColor('#05d9e8', fogFactor, true);
-    ctx.fillRect(left + winPadX + Math.round(winW * 0.4), winY + winH - Math.max(4, Math.round(winH * 0.5)), Math.max(2, Math.round(winW * 0.25)), Math.max(2, Math.round(winH * 0.2)));
-  }
-
-  const signH = Math.max(2, Math.round(h * 0.1));
-  const headerCol = fogColor('#ff0055', fogFactor, true);
-  ctx.fillStyle = blendDetail(bodyCol, headerCol, tDetail);
-  ctx.fillRect(left + 2, topY, w - 4, signH);
-  if (w >= 12 && signH >= 3 && tDetail > 0.45) {
-    ctx.fillStyle = blendDetail(headerCol, fogColor('#ffffff', fogFactor, true), tDetail);
-    ctx.fillRect(left + 4, topY + 1, w - 8, Math.max(1, signH - 2));
-  }
+  ctx.fillStyle = fogColor(v === 0 ? '#ff007f' : v === 1 ? '#00bbf9' : '#ffaa00', fogFactor, true);
+  ctx.fillRect(left, topY + Math.round(h * 0.16), w, Math.max(2, Math.round(h * 0.2)));
 }
 
 // ---------------------------------------------------------------------------
@@ -2674,38 +1946,33 @@ function drawBench(
   x: number,
   y: number,
   ppu: number,
+  side: number,
   variant: number,
   fogFactor = 0,
 ): void {
-  if (ppu <= 0 || !Number.isFinite(ppu)) return;
-
-  const w = Math.max(4, Math.round(1300 * ppu));
-  const h = Math.max(3, Math.round(750 * ppu));
-  const left = Math.round(x - w * 0.5);
-  const topY = Math.round(y - h);
-  const v = Math.abs(variant) % 3;
-  const slatColor = fogColor(v === 1 ? '#0077b6' : v === 2 ? '#2a9d8f' : '#8d5b4c', fogFactor, true);
-  const legColor = fogColor('#100d1c', fogFactor, false);
-
-  const tBench = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY ? 0 : detailFactor(ppu, 0.0055, 0.011);
-
-  if (fogFactor < 0.55 && tBench > 0.35) {
-    ctx.fillStyle = 'rgba(8, 2, 20, 0.45)';
-    ctx.fillRect(left - 1, y - 1, w + 2, Math.max(1, Math.round(h * 0.18)));
+  const v = ((variant % 3) + 3) % 3;
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'bench',
+    v,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
   }
 
-  ctx.fillStyle = legColor;
-  const legW = Math.max(1, Math.round(w * 0.08));
-  ctx.fillRect(left + Math.round(w * 0.12), topY, legW, h);
-  ctx.fillRect(left + Math.round(w * 0.88) - legW, topY, legW, h);
-
-  ctx.fillStyle = slatColor;
-  const backH = Math.max(1, Math.round(h * 0.32));
-  ctx.fillRect(left, topY, w, backH);
-
-  const seatH = Math.max(1, Math.round(h * 0.22));
-  const seatY = y - Math.max(2, Math.round(h * 0.48));
-  ctx.fillRect(left, seatY, w, seatH);
+  const dims = FURNITURE_PROP_DIMS.bench;
+  const w = Math.max(4, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(2, Math.round(dims.worldHeight * ppu));
+  const left = Math.round(x - w * 0.5);
+  const topY = Math.round(y - h);
+  ctx.fillStyle = fogColor('#161224', fogFactor, false);
+  ctx.fillRect(left, topY, w, h);
+  ctx.fillStyle = fogColor(v === 1 ? '#0077b6' : v === 2 ? '#2a9d8f' : '#8d5b4c', fogFactor, true);
+  ctx.fillRect(left, topY, w, Math.max(1, Math.round(h * 0.45)));
 }
 
 // ---------------------------------------------------------------------------
@@ -2720,74 +1987,29 @@ function drawBusStop(
   variant: number,
   fogFactor = 0,
 ): void {
-  if (ppu <= 0 || !Number.isFinite(ppu)) return;
+  const v = ((variant % 2) + 2) % 2;
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'bus-stop',
+    v,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
+  }
 
-  const w = Math.max(6, Math.round(2400 * ppu));
-  const h = Math.max(8, Math.round(2800 * ppu));
+  const dims = FURNITURE_PROP_DIMS['bus-stop'];
+  const w = Math.max(6, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(6, Math.round(dims.worldHeight * ppu));
   const left = Math.round(x - w * 0.5);
   const topY = Math.round(y - h);
-  const postCol = fogColor('#151224', fogFactor, false);
-  const roofCol = fogColor('#221a36', fogFactor, false);
-  const neonTrim = fogColor(Math.abs(variant) % 2 === 0 ? '#ff007f' : '#00f5d4', fogFactor, true);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-  const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
-
-  if (tDetail > 0.4 && fogFactor < 0.5) {
-    ctx.fillStyle = 'rgba(0, 245, 212, 0.22)';
-    ctx.fillRect(left - 2, y - 2, w + 4, Math.max(2, Math.round(h * 0.08)));
-  }
-
-  const postW = Math.max(1, Math.round(w * 0.05));
-  ctx.fillStyle = postCol;
-  ctx.fillRect(left + Math.round(w * 0.08), topY, postW, h);
-  ctx.fillRect(left + Math.round(w * 0.82) - postW, topY, postW, h);
-
-  const glassFill = fogFactor > 0.35
-    ? blendDetail(postCol, neonTrim, 0.35 * tDetail)
-    : blendDetail(postCol, neonTrim, 0.28 * tDetail);
-  if (tDetail > 0.04) {
-    ctx.fillStyle = fogFactor > 0.35 ? glassFill : tDetail >= 0.96 ? 'rgba(0, 245, 212, 0.28)' : glassFill;
-    const glassY = topY + Math.max(2, Math.round(h * 0.12));
-    const glassH = Math.max(3, Math.round(h * 0.68));
-    ctx.fillRect(left + Math.round(w * 0.08), glassY, Math.round(w * 0.74), glassH);
-  }
-
-  const roofH = Math.max(2, Math.round(h * 0.1));
-  ctx.fillStyle = roofCol;
-  ctx.fillRect(left, topY, Math.round(w * 0.88), roofH);
-
-  ctx.fillStyle = neonTrim;
-  ctx.fillRect(left, topY + Math.max(1, Math.round(roofH * 0.7)), Math.round(w * 0.88), 1);
-
-  const poleX = side < 0 ? left + Math.round(w * 0.08) : left + Math.round(w * 0.92);
-  const poleW = Math.max(1, Math.round(w * 0.04));
-  ctx.fillStyle = postCol;
-  ctx.fillRect(poleX, topY + Math.round(h * 0.1), poleW, Math.round(h * 0.9));
-
-  const discR = Math.max(2, Math.round(w * 0.08));
-  const discY = topY + Math.round(h * 0.1);
-  ctx.fillStyle = fogColor('#00f5d4', fogFactor, true);
-  ctx.fillRect(poleX - discR + Math.floor(poleW * 0.5), discY - discR, discR * 2, discR * 2);
-
-  if (tDetail <= 0.04) return;
-
-  ctx.fillStyle = blendDetail(postCol, fogColor('#0077b6', fogFactor, true), tDetail);
-  const benchY = y - Math.max(2, Math.round(h * 0.35));
-  ctx.fillRect(left + Math.round(w * 0.15), benchY, Math.round(w * 0.5), Math.max(1, Math.round(h * 0.08)));
-
-  const boardW = Math.max(3, Math.round(w * 0.18));
-  const boardH = Math.max(4, Math.round(h * 0.3));
-  const boardX = poleX - Math.floor(boardW * 0.5);
-  const boardY = topY + Math.round(h * 0.35);
-
-  ctx.fillStyle = blendDetail(postCol, fogColor('#fff4cc', fogFactor, true), tDetail);
-  ctx.fillRect(boardX, boardY, boardW, boardH);
-
-  if (boardW >= 6 && boardH >= 6 && tDetail > 0.45) {
-    ctx.fillStyle = fogColor('#100d1c', fogFactor, false);
-    ctx.fillRect(boardX + 1, boardY + 2, boardW - 2, 1);
-    ctx.fillRect(boardX + 1, boardY + 4, boardW - 2, 1);
-  }
+  ctx.fillStyle = fogColor('#181429', fogFactor, false);
+  ctx.fillRect(left, topY, w, h);
+  ctx.fillStyle = fogColor(v === 0 ? '#ff007f' : '#00f5d4', fogFactor, true);
+  ctx.fillRect(left, topY, w, Math.max(2, Math.round(h * 0.14)));
 }
 
 // ---------------------------------------------------------------------------
@@ -2798,44 +2020,40 @@ function drawCanopy(
   x: number,
   y: number,
   ppu: number,
+  side: number,
   variant: number,
   fogFactor = 0,
 ): void {
-  if (ppu <= 0 || !Number.isFinite(ppu)) return;
+  const v = ((variant % 3) + 3) % 3;
+  const fogBand = quantizeFogBand(fogFactor);
+  const frame = getFurnitureSprite(
+    'canopy',
+    v,
+    side,
+    fogBand,
+    activeAtmosphereSilhouette,
+    activeAtmosphereAccent,
+  );
+  if (frame && blitPropSprite(ctx, frame, x, y, ppu)) {
+    return;
+  }
 
-  const w = Math.max(12, Math.round(4800 * ppu));
-  const h = Math.max(8, Math.round(2600 * ppu));
+  const dims = FURNITURE_PROP_DIMS.canopy;
+  const w = Math.max(10, Math.round(dims.worldWidth * ppu));
+  const h = Math.max(6, Math.round(dims.worldHeight * ppu));
   const left = Math.round(x - w * 0.5);
   const topY = Math.round(y - h);
-  const v = Math.abs(variant) % 3;
-  const roofBodyCol = fogColor('#251c3a', fogFactor, false);
-  const postCol = fogColor('#181326', fogFactor, false);
-  const neonCol = fogColor(v === 0 ? '#00f5d4' : v === 1 ? '#ff007f' : '#ffd166', fogFactor, true);
-  const isAtmospheric = fogFactor >= ATMOSPHERE_SILHOUETTE_ONLY;
-  const tDetail = isAtmospheric ? 0 : detailFactor(ppu, 0.0085, 0.017);
-
-  if (tDetail > 0.45 && fogFactor < 0.5) {
-    ctx.fillStyle = 'rgba(255, 255, 240, 0.18)';
-    ctx.fillRect(left, y - 2, w, Math.max(2, Math.round(h * 0.14)));
-  }
-
-  const roofH = Math.max(3, Math.round(h * 0.18));
+  const roofH = Math.max(2, Math.round(h * 0.22));
   const postW = Math.max(1, Math.round(w * 0.03));
-  ctx.fillStyle = postCol;
-  ctx.fillRect(left + Math.round(w * 0.08), topY + roofH, postW, h - roofH);
-  ctx.fillRect(left + Math.round(w * 0.5) - Math.floor(postW * 0.5), topY + roofH, postW, h - roofH);
-  ctx.fillRect(left + Math.round(w * 0.92) - postW, topY + roofH, postW, h - roofH);
 
-  ctx.fillStyle = roofBodyCol;
+  ctx.fillStyle = fogColor('#181326', fogFactor, false);
+  ctx.fillRect(left + Math.round(w * 0.1), topY + roofH, postW, h - roofH);
+  ctx.fillRect(left + Math.round(w * 0.5), topY + roofH, postW, h - roofH);
+  ctx.fillRect(left + Math.round(w * 0.9) - postW, topY + roofH, postW, h - roofH);
+  ctx.fillStyle = fogColor('#2b2144', fogFactor, false);
   ctx.fillRect(left, topY, w, roofH);
-
-  ctx.fillStyle = neonCol;
-  ctx.fillRect(left, topY, w, Math.max(1, Math.round(roofH * 0.35)));
-
-  if (tDetail > 0.04) {
-    ctx.fillStyle = blendDetail(roofBodyCol, fogColor('#ffffff', fogFactor, true), tDetail);
-    ctx.fillRect(left + Math.round(w * 0.06), topY + roofH - 1, Math.round(w * 0.88), 1);
-  }
+  ctx.fillStyle = fogColor(v === 0 ? '#00f5d4' : v === 1 ? '#ff007f' : '#ffd166', fogFactor, true);
+  ctx.fillRect(left, topY, w, Math.max(1, Math.round(roofH * 0.4)));
 }
 
 // ---------------------------------------------------------------------------
@@ -2993,7 +2211,7 @@ function drawFogAwareProp(
       drawLamp(ctx, x, y, ppu, side, fogFactor);
       return true;
     case 'billboard':
-      drawBillboard(ctx, x, y, ppu, variant, fogFactor);
+      drawBillboard(ctx, x, y, ppu, side, variant, beatPulse, fogFactor);
       return true;
     case 'building':
       drawBuilding(ctx, x, y, ppu, side, variant, fogFactor);
@@ -3041,10 +2259,10 @@ export function drawProp(
 
   switch (kind) {
     case 'phonebooth':
-      drawPhonebooth(ctx, x, y, ppu, fogFactor);
+      drawPhonebooth(ctx, x, y, ppu, side, fogFactor);
       break;
     case 'vms':
-      drawVMS(ctx, x, y, ppu, variant, beatPulse, fogFactor);
+      drawVMS(ctx, x, y, ppu, side, variant, beatPulse, fogFactor);
       break;
     case 'chevron':
       drawChevron(ctx, x, y, ppu, side, variant, beatPulse, beatIndex, fogFactor);
@@ -3059,13 +2277,13 @@ export function drawProp(
       drawKiosk(ctx, x, y, ppu, side, variant, fogFactor);
       break;
     case 'bench':
-      drawBench(ctx, x, y, ppu, variant, fogFactor);
+      drawBench(ctx, x, y, ppu, side, variant, fogFactor);
       break;
     case 'bus-stop':
       drawBusStop(ctx, x, y, ppu, side, variant, fogFactor);
       break;
     case 'canopy':
-      drawCanopy(ctx, x, y, ppu, variant, fogFactor);
+      drawCanopy(ctx, x, y, ppu, side, variant, fogFactor);
       break;
     case 'torii':
       drawTorii(ctx, x, y, ppu, variant, fogFactor);

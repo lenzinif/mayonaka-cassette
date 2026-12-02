@@ -9,8 +9,9 @@
 
 import { BUNDLED_BEATMAPS, getOrSynthesizeFutureFunkLoopPcm } from '@src/audio/FunkAudioEngine';
 import { PALETTE_NIGHT_FUNK } from '@src/road/palette';
+import { warmupPropAtlas } from '@src/road/PropAtlas';
 import { RoadRenderer } from '@src/road/RoadRenderer';
-import { drawProp } from '@src/road/RoadsideProps';
+import { drawProp, getPropAtmosphere } from '@src/road/RoadsideProps';
 import { createPoint, type PropKind, type Track } from '@src/road/RoadSegment';
 
 const DETECTED_HARDWARE_SAMPLE_RATE = 48000;
@@ -241,6 +242,9 @@ export class AssetPreloader {
   private warmupBridgeRenderers(): void {
     if (typeof document === 'undefined') return;
     try {
+      const atm = getPropAtmosphere();
+      warmupPropAtlas(atm.silhouetteColor, atm.accentColor);
+
       const canvas = document.createElement('canvas');
       canvas.width = 640;
       canvas.height = 360;

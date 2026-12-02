@@ -1363,15 +1363,11 @@ export class RoadRenderer {
               );
             }
 
-            // Approximate visual width in screen pixels for horizontal culling (widen for large offsets / large structures)
-            const propW =
-              resolvedKind === 'gantry' || resolvedKind === 'overpass' || resolvedKind === 'suspension-tower'
-                ? effP1.screenW * 2.5
-                : resolvedKind === 'building'
-                  ? Math.max(effP1.screenW * 1.2, 5000 * propPpu)
-                  : resolvedKind === 'pylon'
-                    ? Math.max(48, 7000 * propPpu)
-                    : Math.max(32, 2600 * propPpu);
+            // Registry-driven horizontal culling width (with generous margin for outer-extruded buildings)
+            const propSpec = PROP_REGISTRY[resolvedKind];
+            const propW = propSpec.isOverhead
+              ? Math.max(effP1.screenW * 2.5, propSpec.worldWidth * propPpu * 0.65)
+              : Math.max(32, propSpec.worldWidth * propPpu * 1.15);
 
             if (sx + propW < 0 || sx - propW > width) continue;
 
