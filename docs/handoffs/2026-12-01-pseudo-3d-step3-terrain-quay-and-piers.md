@@ -11,8 +11,9 @@
   - `src/road/HorizonAssembler.ts`
   - `src/road/palette.ts`
   - `src/road/RoadRenderer.ts`
-  - `src/engine/Game.ts` (`sunOffsetNorm` 1-line wiring)
-  - Tests: `src/road/RoadRenderer.test.ts`, `src/road/BiomeCoherence.test.ts`, `src/road/SongRoadGenerator.test.ts`
+  - `src/engine/Background.ts`
+  - `src/engine/Game.ts` (`sunOffsetNorm`, `skipGroundFill`, deep-tunnel `Background` cull)
+  - Tests: `src/road/RoadRenderer.test.ts`, `src/road/BiomeCoherence.test.ts`, `src/road/SongRoadGenerator.test.ts`, `src/engine/Background.test.ts`
 
 ---
 
@@ -85,3 +86,22 @@ You may inspect the terrain/topology diff on the archive branch (`git show 925a5
 | `barbarian` `renderRoad: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `0.02 ms` | `0.00 ms` | `0.45 / 0.56 / 0.07 ms` |
 | `barbarian` `renderProps: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `0.92 ms` | `1.17 ms` | `0.32 / 0.00 / 0.07 ms` |
 | `barbarian` `renderTraffic: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `1.00 ms` | `1.85 ms` | `0.44 / 0.37 / 0.00 ms` |
+
+---
+
+## 6. Post-Review Polish Fixes & 4-Track 60 FPS GPU Gate (`2026-12-02`)
+
+Addressed manual review regressions across terrain horizon sealing, bridge/viaduct perspective rendering, suspension cable occlusion, and GPU frame budgets:
+
+- **Horizon & Chunk Continuity:** Added `[horizonY, maxy]` archetype terrain seal (`RoadRenderer.ts`), grounded skyline to `horizonY` + clamped `horizonGlow` (`Background.ts`), removed `shoreMode === 1` side-water cutouts on `costiero` `standard` chunks (`SongRoadGenerator.ts`, `HorizonAssembler.ts`), converted `shoreMode === 3` apron to screen-space interpolation (`0..width` -> bridge edge), and removed `w1 = 18/24` cutoffs on `urbano`, `semiurbano_industriale`, and Overdrive outer lines.
+- **Bridges, Viaduct Ramps & Cables:** Added zero-GC 3D near-plane clipping (`nearClipP1`), reordered Painter's Algorithm inside `renderSegment` (piers -> opaque deck -> road -> parapets) with `bridgeParapetVisible`, rewrote `renderBridgeParapets`/`renderViaductParapets` with float-precision sloped coping rails and rising ramp scaling (`viaductRampFactor` / `shoreMode === 3`), constrained `renderBridgeAbutment` strictly under-deck, flushed `dir = -1` backstay cables inside Pass 2, and replaced cable `ctx.rect`/`ctx.clip` with mathematical Bézier clipping (`clipQuadraticAscentT`).
+- **GPU Performance (`Background.ts`, `Game.ts`, `RoadRenderer.ts`):** Skipped redundant ground gradient fill and deep-tunnel `Background.render()`, widened tunnel coalescing/LODs, and eliminated cross-surface `OffscreenCanvas`/`HTMLCanvasElement` blits in `Background.ts` (cutting `Sunset Boulevard` `bgRenderMs` from `6.69 ms` to `1.55 ms` and `Stellae` tunnel `bgRenderMs` from `5.84 ms` to `0.27 ms`).
+
+### Verified `>= 61.4 s` Live Sessions (`1280×720`, Dev Console Closed)
+
+| Track / Palette | Frames / Sec | `avgFps` / `minFps` / `pct60` | `p95` / `maxFrameMs` | `syncGpuAvg` (`bg / road / total`) |
+| --- | --- | ---: | ---: | --- |
+| `city_night` (`MAYONAKA BAY`) | `3684` / `61.4 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `2.08 / 2.19 / 4.50 ms` |
+| `barbarian` (`MAYONAKA BAY`) | `3717` / `61.9 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `1.68 / 2.17 / 3.97 ms` |
+| `stellae` (Tunnels + Open) | `3717` / `61.9 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `2.02 / 3.44 / 5.59 ms` |
+| `city_night&stage=sunset` | `3717` / `61.9 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `1.68 / 2.58 / 4.45 ms` |

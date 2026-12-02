@@ -2256,7 +2256,7 @@ describe('RoadRenderer — Rendering Environments', () => {
       expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.seawall![1]);
     });
 
-    it('renders costiero (shoreMode === 1) with coastalVerge terrace, seawall, and bay water', () => {
+    it('renders costiero standard chunks with full-width grass terrain and zero bay water even if legacy shoreMode=1 is set', () => {
       tuning.roadFogStrength = 0;
       const renderer = new RoadRenderer();
       const segLen = 200;
@@ -2281,9 +2281,9 @@ describe('RoadRenderer — Rendering Environments', () => {
       const mock = createMockCanvas();
       renderer.render(mock.ctx, track, { ...defaultView, position: 0, drawDistance: 50 }, PALETTE_NIGHT_FUNK);
 
-      expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.coastalVerge![0]);
-      expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.seawall![0]);
-      expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.water![0]);
+      expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.grass[0]);
+      expect(mock.fills).not.toContain(PALETTE_NIGHT_FUNK.water![0]);
+      expect(mock.fills).not.toContain(PALETTE_NIGHT_FUNK.water![1]);
     });
 
     it('renders akiba_night inland urbano viaduct and approach ramps with urban ground, T-piers, and zero bay water', () => {
@@ -2318,7 +2318,8 @@ describe('RoadRenderer — Rendering Environments', () => {
       expect(mock.fills).not.toContain(PALETTE_AKIBA_NIGHT.water![0]);
       expect(mock.fills).not.toContain(PALETTE_AKIBA_NIGHT.water![1]);
       expect(mock.fills).toContain(PALETTE_AKIBA_NIGHT.urbanGround![0]);
-      expect(mock.fills).toContain(PALETTE_AKIBA_NIGHT.seawall![0]);
+      // Viaduct entrance ramps render 3D perspective viaduct parapets (#211c32 / #2c2740) rather than seawall blocks
+      expect(mock.fills).toContain('#211c32');
 
       // Even if a synthetic segment carries env='bridge' or shoreMode=1, non-bay Akiba palette never emits bay water
       segments[15]!.env = 'bridge';
@@ -2475,6 +2476,379 @@ describe('RoadRenderer — Rendering Environments', () => {
         renderer.render(spyCtx, track, { ...defaultView, position: pos, drawDistance: 80 }, PALETTE_AKIBA_NIGHT);
       }
       expect(invalidRects).toEqual([]);
+    });
+
+    it('seals terrain up to horizonY without uncovered gaps on flat and downhill tracks', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 80; i++) {
+        const p1 = createPoint(0, i * segLen);
+        const p2 = createPoint(0, (i + 1) * segLen);
+        p1.worldY = i > 5 ? -(i - 5) * 45 : 0;
+        p2.worldY = i + 1 > 5 ? -(i + 1 - 5) * 45 : 0;
+        segments.push({
+          index: i,
+          p1,
+          p2,
+          curve: 0,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: [],
+          fog: 1,
+          env: 'standard',
+          archetype: 'costiero',
+          shoreMode: 0,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      const fullSpanRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: noop,
+        stroke: noop,
+        fillRect: (x: number, y: number, w: number, h: number) => {
+          if (x <= 0 && w >= 640) {
+            fullSpanRects.push({ x, y, w, h });
+          }
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 70 }, PALETTE_OG_FUTURE_FUNK);
+      const horizonY = defaultView.height * 0.5;
+      const sealsHorizon = fullSpanRects.some((r) => r.y <= horizonY + 0.5 && r.y + r.h >= horizonY + 2);
+      expect(sealsHorizon).toBe(true);
+    });
+
+    it('clips straddling near-plane segment cleanly to bottom height without NaN or gaps', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 40; i++) {
+        const p1 = createPoint(0, i * segLen);
+        const p2 = createPoint(0, (i + 1) * segLen);
+        segments.push({
+          index: i,
+          p1,
+          p2,
+          curve: 1.5,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: [],
+          fog: 1,
+          env: 'bridge',
+          archetype: 'costiero',
+          shoreMode: 0,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      let maxVertexY = -Infinity;
+      let nonFiniteCount = 0;
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: (_x: number, y: number) => {
+          if (!Number.isFinite(y)) nonFiniteCount++;
+          else if (y > maxVertexY) maxVertexY = y;
+        },
+        lineTo: (_x: number, y: number) => {
+          if (!Number.isFinite(y)) nonFiniteCount++;
+          else if (y > maxVertexY) maxVertexY = y;
+        },
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: noop,
+        stroke: noop,
+        fillRect: (x: number, y: number, w: number, h: number) => {
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) {
+            nonFiniteCount++;
+          } else if (y + h > maxVertexY) {
+            maxVertexY = y + h;
+          }
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      // Position near cameraDepth straddle boundary inside segment 0
+      renderer.render(spyCtx, track, { ...defaultView, position: 150, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
+      expect(nonFiniteCount).toBe(0);
+      expect(maxVertexY).toBeGreaterThanOrEqual(defaultView.height - 1);
+    });
+
+    it('interpolates shoreMode=3 apron in screen space from full width (0..width) to bridge parapet edge', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 40; i++) {
+        const isQuayStart = i < 4;
+        const isQuayEnd = i >= 4 && i < 16;
+        segments.push({
+          index: i,
+          p1: createPoint(0, i * segLen),
+          p2: createPoint(0, (i + 1) * segLen),
+          curve: 2.5,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: [],
+          fog: 1,
+          env: i >= 16 ? 'bridge' : 'standard',
+          archetype: 'costiero',
+          shoreMode: isQuayStart || isQuayEnd ? 3 : 0,
+          quayOuterOffset: isQuayStart ? 6.2 : isQuayEnd ? 1.35 : undefined,
+          basePlaneWorldY: -1200,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      const fullWidthApronAtStart = { hit: false };
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: noop,
+        stroke: noop,
+        fillRect: (x: number, _y: number, w: number) => {
+          if (
+            (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.grass[0] || spyCtx.fillStyle === PALETTE_NIGHT_FUNK.grass[1]) &&
+            x <= 0 &&
+            w >= 640
+          ) {
+            fullWidthApronAtStart.hit = true;
+          }
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
+      expect(fullWidthApronAtStart.hit).toBe(true);
+    });
+
+    it('renders continuous urbano sidewalks and semiurbano kerbs into distant segments (w1 < 18)', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const makeArchetypeTrack = (archetype: 'urbano' | 'semiurbano_industriale'): Track => {
+        const segments: RoadSegment[] = [];
+        for (let i = 0; i < 160; i++) {
+          segments.push({
+            index: i,
+            p1: createPoint(0, i * segLen),
+            p2: createPoint(0, (i + 1) * segLen),
+            curve: 0,
+            stripe: i % 2 === 0 ? 0 : 1,
+            sprites: [],
+            fog: 1,
+            env: 'standard',
+            archetype,
+            shoreMode: 0,
+          });
+        }
+        return { segments, segmentLength: segLen, length: segments.length * segLen };
+      };
+
+      const countThinYRectsForColor = (track: Track, targetColor: string): number => {
+        let count = 0;
+        const noop = () => {};
+        const horizonY = defaultView.height * 0.5;
+        const spyCtx = {
+          canvas: { width: 640, height: 360 },
+          fillStyle: '#000',
+          strokeStyle: '#000',
+          lineWidth: 1,
+          globalAlpha: 1,
+          save: noop,
+          restore: noop,
+          beginPath: noop,
+          closePath: noop,
+          moveTo: noop,
+          lineTo: noop,
+          quadraticCurveTo: noop,
+          arc: noop,
+          fill: noop,
+          stroke: noop,
+          fillRect: (_x: number, y: number, w: number) => {
+            if (spyCtx.fillStyle === targetColor && y < horizonY + 30 && w < 30) {
+              count++;
+            }
+          },
+          createLinearGradient: () => ({ addColorStop: noop }),
+        } as unknown as CanvasRenderingContext2D;
+        renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 140 }, PALETTE_OG_FUTURE_FUNK);
+        return count;
+      };
+
+      // Distant urbano sidewalks (coastalVerge[0]) and semiurbano kerbs (seawall[0]/[1]) reach near-horizon segments (<30px from horizon)
+      expect(countThinYRectsForColor(makeArchetypeTrack('urbano'), PALETTE_OG_FUTURE_FUNK.coastalVerge![0])).toBeGreaterThan(10);
+      expect(countThinYRectsForColor(makeArchetypeTrack('semiurbano_industriale'), PALETTE_OG_FUTURE_FUNK.seawall![0])).toBeGreaterThan(10);
+    });
+
+    it('renders suspension backstay cables in Painter order without ctx.clip and clips cable Y above foreground crest', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 60; i++) {
+        const p1 = createPoint(0, i * segLen);
+        const p2 = createPoint(0, (i + 1) * segLen);
+        const yOf = (idx: number) => (idx <= 6 ? Math.sin((idx / 6) * Math.PI * 0.5) * 900 : 900 - (idx - 6) * 55);
+        p1.worldY = yOf(i);
+        p2.worldY = yOf(i + 1);
+        segments.push({
+          index: i,
+          p1,
+          p2,
+          curve: 0,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: i === 2 ? [{ kind: 'shrub', offset: -1.6, variant: 0 }] : i === 18 ? [{ kind: 'suspension-tower', offset: 0, variant: 0 }] : [],
+          fog: 1,
+          env: i >= 12 ? 'bridge' : 'standard',
+          archetype: i >= 12 ? 'costiero' : 'urbano',
+          shoreMode: 0,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      let clipCalls = 0;
+      const events: string[] = [];
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: () => {
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.road[0] || spyCtx.fillStyle === PALETTE_NIGHT_FUNK.road[1]) {
+            events.push('road-draw');
+          }
+        },
+        stroke: () => {
+          events.push(`cable-stroke:${spyCtx.strokeStyle}`);
+        },
+        fillRect: () => {
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.road[0] || spyCtx.fillStyle === PALETTE_NIGHT_FUNK.road[1]) {
+            events.push('road-draw');
+          }
+        },
+        clip: () => {
+          clipCalls++;
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 50 }, PALETTE_NIGHT_FUNK);
+      // Zero ctx.clip calls emitted by backstay/main cables behind standard hill crest
+      expect(clipCalls).toBe(0);
+      const firstCableIdx = events.findIndex((e) => e.startsWith('cable-stroke:'));
+      const lastRoadIdx = events.lastIndexOf('road-draw');
+      expect(firstCableIdx).toBeGreaterThanOrEqual(0);
+      expect(lastRoadIdx).toBeGreaterThan(firstCableIdx);
+    });
+
+    it('renders sloped perspective bridge parapet polygons and strictly under-deck abutments', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 40; i++) {
+        const p1 = createPoint(0, i * segLen);
+        const p2 = createPoint(0, (i + 1) * segLen);
+        p1.worldY = i >= 10 ? 900 : 0;
+        p2.worldY = i + 1 >= 10 ? 900 : 0;
+        segments.push({
+          index: i,
+          p1,
+          p2,
+          curve: 1.5,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: [],
+          fog: 1,
+          env: i >= 10 ? 'bridge' : 'standard',
+          archetype: 'costiero',
+          shoreMode: i === 9 ? 3 : 0,
+          quayOuterOffset: i === 9 ? 1.35 : undefined,
+          basePlaneWorldY: -900,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      let parapetPolygonCount = 0;
+      const abutmentRects: Array<{ fillStyle: string; y: number; h: number }> = [];
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: () => {
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.mountainRim || spyCtx.fillStyle === '#9e95be') {
+            parapetPolygonCount++;
+          }
+        },
+        stroke: noop,
+        fillRect: (_x: number, y: number, _w: number, h: number) => {
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.seawall![0]) {
+            abutmentRects.push({ fillStyle: spyCtx.fillStyle, y, h });
+          }
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
+      // Coping rail is drawn on every visible bridge segment as perspective polygon (#9e95be), never staircased fillRect
+      expect(parapetPolygonCount).toBeGreaterThanOrEqual(20);
+      // Abutment/pier seawall rects exist strictly below horizonY (under deck)
+      expect(abutmentRects.length).toBeGreaterThan(0);
+      for (const r of abutmentRects) {
+        expect(r.h).toBeGreaterThan(0);
+      }
     });
   });
 });

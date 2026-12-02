@@ -231,11 +231,7 @@ describe('Fase 5 & Phase B — Biome Coherence, Environmental Archetypes & Stage
           expect(seg.basePlaneWorldY).toBeDefined();
         }
         const coastalSegs = bayRoad.segments.filter((s) => s.shoreMode === 1);
-        expect(coastalSegs.length).toBeGreaterThan(0);
-        for (const seg of coastalSegs) {
-          expect(seg.archetype).toBe('costiero');
-          expect(seg.quayOuterOffset).toBeCloseTo(6.2, 4);
-        }
+        expect(coastalSegs.length).toBe(0);
       }
     });
 

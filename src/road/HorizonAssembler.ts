@@ -184,7 +184,6 @@ export class HorizonAssembler {
 
   private prevCurve = 0;
   private prevWorldY = 0;
-  private coastalWaterY = -820;
   private estSpeed = 9000;
   private currentStretchRatio = 1.0;
 
@@ -355,7 +354,6 @@ export class HorizonAssembler {
     this.activeForkChoice = forkChoice;
     this.prevCurve = 0;
     this.prevWorldY = 0;
-    this.coastalWaterY = -820;
     this.estSpeed = blueprint.referenceSpeed;
     this.currentStretchRatio = 1.0;
     this.spritePoolCursor = 0;
@@ -1521,7 +1519,6 @@ export class HorizonAssembler {
           seg.shoreBlend = 1;
           seg.quayOuterOffset = BRIDGE_ABUTMENT_QUAY_OFFSET;
           seg.basePlaneWorldY = Math.min(waterWorldY, p1Y - 680);
-          this.coastalWaterY = seg.basePlaneWorldY;
           return;
         }
         if (env === 'standard') {
@@ -1536,7 +1533,6 @@ export class HorizonAssembler {
             seg.quayOuterOffset =
               t >= 1 ? BRIDGE_ABUTMENT_QUAY_OFFSET : landStartOff * (1 - t) + BRIDGE_ABUTMENT_QUAY_OFFSET * t;
             seg.basePlaneWorldY = Math.min(waterWorldY, p1Y - 680);
-            this.coastalWaterY = seg.basePlaneWorldY;
             return;
           }
           if (distAfter >= 0 && distAfter <= QUAY_APPROACH_BARS) {
@@ -1548,7 +1544,6 @@ export class HorizonAssembler {
             seg.quayOuterOffset =
               t >= 1 ? BRIDGE_ABUTMENT_QUAY_OFFSET : landEndOff * (1 - t) + BRIDGE_ABUTMENT_QUAY_OFFSET * t;
             seg.basePlaneWorldY = Math.min(waterWorldY, p1Y - 680);
-            this.coastalWaterY = seg.basePlaneWorldY;
             return;
           }
         }
@@ -1576,19 +1571,11 @@ export class HorizonAssembler {
       }
     }
 
-    if (bayStage && env === 'standard' && archetype === 'costiero') {
-      const targetWaterY = p1Y - 820;
-      this.coastalWaterY += (targetWaterY - this.coastalWaterY) * 0.12;
-      seg.shoreMode = 1;
-      seg.shoreBlend = 0;
-      seg.quayOuterOffset = COSTIERO_QUAY_OFFSET;
-      seg.basePlaneWorldY = Math.min(this.coastalWaterY, p1Y - 680);
-    } else if (env === 'bridge' && bayStage) {
+    if (env === 'bridge' && bayStage) {
       seg.shoreMode = 0;
       seg.shoreBlend = 1;
       seg.quayOuterOffset = BRIDGE_ABUTMENT_QUAY_OFFSET;
       seg.basePlaneWorldY = p1Y - BRIDGE_DECK_CLEARANCE;
-      this.coastalWaterY = seg.basePlaneWorldY;
     } else if (env === 'viaduct') {
       seg.viaductRampFactor = 0;
       seg.basePlaneWorldY = p1Y - VIADUCT_DECK_CLEARANCE;
@@ -1597,7 +1584,7 @@ export class HorizonAssembler {
 
   private clampAndPruneShorePropsForSeg(seg: RoadSegment): void {
     const mode = seg.shoreMode ?? 0;
-    if (mode === 0 || seg.sprites.length === 0) return;
+    if (mode !== 3 || seg.sprites.length === 0) return;
     const qOff = seg.quayOuterOffset ?? COSTIERO_QUAY_OFFSET;
     const maxLandOff = Math.max(1.25, qOff - 0.32);
 
@@ -1605,20 +1592,7 @@ export class HorizonAssembler {
     for (let i = 0; i < seg.sprites.length; i++) {
       const sp = seg.sprites[i]!;
       const absOff = Math.abs(sp.offset);
-      if (isOverheadProp(sp.kind) || absOff <= maxLandOff) {
-        seg.sprites[w++] = sp;
-        continue;
-      }
-      if (mode === 1) {
-        if (sp.kind === 'building') {
-          seg.sprites[w++] = sp;
-        } else if (sp.kind !== 'pylon') {
-          sp.offset = (sp.offset < 0 ? -1 : 1) * maxLandOff;
-          seg.sprites[w++] = sp;
-        }
-        continue;
-      }
-      if (absOff <= 1.45 || sp.kind === 'billboard') {
+      if (isOverheadProp(sp.kind) || absOff <= maxLandOff || absOff <= 1.45 || sp.kind === 'billboard') {
         seg.sprites[w++] = sp;
       }
     }

@@ -709,30 +709,6 @@ export function generateSongRoad(beatMap: BeatMap, options: SongRoadOptions = {}
         }
       }
     }
-
-    // Coastal bayfront terrace (shoreMode = 1) on `costiero` standard segments in bay stages
-    if (bayStage) {
-      let coastalWaterY = segments.length > 0 ? segments[0]!.p1.worldY - 820 : -820;
-      for (let i = 0; i < segCount; i++) {
-        const s = segments[i]!;
-        if ((s.env ?? 'standard') !== 'standard') {
-          if (s.basePlaneWorldY !== undefined) coastalWaterY = s.basePlaneWorldY;
-          continue;
-        }
-        if (s.shoreMode === 3) {
-          if (s.basePlaneWorldY !== undefined) coastalWaterY = s.basePlaneWorldY;
-          continue;
-        }
-        if (s.archetype === 'costiero') {
-          const targetWaterY = s.p1.worldY - 820;
-          coastalWaterY += (targetWaterY - coastalWaterY) * 0.12;
-          s.shoreMode = 1;
-          s.shoreBlend = 0;
-          s.quayOuterOffset = COSTIERO_QUAY_OFFSET;
-          s.basePlaneWorldY = Math.min(coastalWaterY, s.p1.worldY - 680);
-        }
-      }
-    }
   }
 
   const placedChunks: PlacedRoadChunk[] = draftChunks.map((draft, idx) => ({
@@ -2055,14 +2031,14 @@ function resolveTrackPropOverlaps(segments: RoadSegment[]): void {
 }
 
 /**
- * Keeps coastal greenery inside `quayOuterOffset` on `shoreMode === 1` (`costiero`),
- * and removes non-overhead props sitting in open water outside `quayOuterOffset` on `shoreMode === 3`.
+ * Removes non-overhead props sitting in open water outside `quayOuterOffset` on `shoreMode === 3`
+ * bridge approach/exit quays.
  */
 function clampAndPruneShoreProps(segments: RoadSegment[]): void {
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!;
     const mode = seg.shoreMode ?? 0;
-    if (mode === 0 || seg.sprites.length === 0) continue;
+    if (mode !== 3 || seg.sprites.length === 0) continue;
     const qOff = seg.quayOuterOffset ?? COSTIERO_QUAY_OFFSET;
     const maxLandOff = Math.max(1.25, qOff - 0.32);
 
@@ -2070,21 +2046,7 @@ function clampAndPruneShoreProps(segments: RoadSegment[]): void {
     for (let k = 0; k < seg.sprites.length; k++) {
       const sp = seg.sprites[k]!;
       const absOff = Math.abs(sp.offset);
-      if (isOverheadProp(sp.kind) || absOff <= maxLandOff) {
-        seg.sprites[w++] = sp;
-        continue;
-      }
-      if (mode === 1) {
-        if (sp.kind === 'building') {
-          seg.sprites[w++] = sp;
-        } else if (sp.kind !== 'pylon') {
-          sp.offset = (sp.offset < 0 ? -1 : 1) * maxLandOff;
-          seg.sprites[w++] = sp;
-        }
-        continue;
-      }
-      // mode === 3 (narrow bridge approach quay): keep Band A road-edge props and drop-marker twin billboards
-      if (absOff <= 1.45 || sp.kind === 'billboard') {
+      if (isOverheadProp(sp.kind) || absOff <= maxLandOff || absOff <= 1.45 || sp.kind === 'billboard') {
         seg.sprites[w++] = sp;
       }
     }

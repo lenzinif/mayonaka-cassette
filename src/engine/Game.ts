@@ -1826,7 +1826,7 @@ export class Game {
       inTunnel &&
       this.renderRoad &&
       !this.view.nextTrack &&
-      isCameraDeepInTunnel(this.track, renderPos, this.view.drawDistance);
+      isCameraDeepInTunnel(this.track, renderPos, Math.min(this.view.drawDistance, 95));
 
     const tBg0 = performance.now();
     if (!isDeepInTunnel) {
@@ -1840,11 +1840,16 @@ export class Game {
           this.downbeatPulse,
           alpha,
           grooveIntensity,
+          this.renderRoad,
         );
       } else {
         ctx.fillStyle = this.renderPalette.skyTop;
         ctx.fillRect(0, 0, width, height);
       }
+    } else if (!isCameraDeepInTunnel(this.track, renderPos, this.view.drawDistance)) {
+      // Distant tunnel exit aperture (>95 segs ahead): paint bright sky/horizon glow behind mouth at near-zero GPU cost
+      ctx.fillStyle = this.renderPalette.horizonGlow ?? this.renderPalette.skyHorizon;
+      ctx.fillRect(0, 0, width, Math.floor(height * 0.5) + 4);
     }
     if (this.syncGpuProbe) flushCanvasGpu(ctx);
     const tRoad0 = performance.now();

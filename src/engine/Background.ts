@@ -421,13 +421,8 @@ export class Background {
   private cachedLightningThemeIdx = -1;
   private cachedLightningGrad: CanvasGradient | null = null;
 
-  private cloudCanvases: (HTMLCanvasElement | null)[] = [null, null, null, null, null, null];
-  private readonly cloudCanvasCache = new Map<StagePalette['id'], (HTMLCanvasElement | null)[]>();
   private readonly cloudPadX = new Float32Array(CLOUD_COUNT);
   private readonly cloudPadTop = new Float32Array(CLOUD_COUNT);
-  private cachedCloudPaletteId: StagePalette['id'] | null = null;
-  private static readonly SKYLINE_STRIP_H = 72;
-  private readonly skylineStripCache = new Map<StagePalette['id'], OffscreenCanvas>();
 
   constructor() {
     // 1. Layer 1: Mountain ridges & Mayonaka rolling hills
@@ -756,6 +751,7 @@ export class Background {
     downbeatPulse = 0,
     alpha = 1,
     grooveIntensity = 0.5,
+    skipGroundFill = false,
   ): void {
     const horizonY = Math.floor(height * 0.5);
     const grooveScale = 0.72 + Math.max(0, Math.min(1.2, grooveIntensity)) * 0.6;
@@ -764,7 +760,6 @@ export class Background {
 
     const renderScroll1 = alpha >= 0.999 ? this.scroll1 : lerpWrapped(this.prevScroll1, this.scroll1, MOUNTAIN_SPAN, alpha);
     const renderScroll2 = alpha >= 0.999 ? this.scroll2 : lerpWrapped(this.prevScroll2, this.scroll2, CITY_SPAN, alpha);
-    const renderScroll3 = alpha >= 0.999 ? this.scroll3 : lerpWrapped(this.prevScroll3, this.scroll3, CITY_SPAN, alpha);
     const renderSunOffset = this.prevSunOffset + (this.sunOffset - this.prevSunOffset) * alpha;
     const renderSkyTime = this.prevSkyTime + (this.skyTime - this.prevSkyTime) * alpha;
     const renderPitchOffset = this.prevPitchOffset + (this.pitchOffset - this.prevPitchOffset) * alpha;
@@ -1004,41 +999,43 @@ export class Background {
     }
 
     // -------------------------------------------------------------------------
-    // 5. FALLBACK GROUND FILL (occludes celestial body below road horizon with smooth fog blend)
+    // 5. FALLBACK GROUND FILL (only needed when RoadRenderer is disabled)
     // -------------------------------------------------------------------------
-    const groundBase = palette.grass[1];
-    const groundTop = palette.grass[0];
-    if (typeof ctx.createLinearGradient === 'function') {
-      if (
-        this.cachedGroundCtx !== ctx ||
-        this.cachedGroundHorizonY !== horizonY ||
-        this.cachedGroundHeight !== height ||
-        this.cachedGroundFog !== palette.fog ||
-        this.cachedGroundMist !== horizonMist ||
-        this.cachedGroundTop !== groundTop ||
-        this.cachedGroundBase !== groundBase ||
-        !this.cachedGroundGrad
-      ) {
-        const gGrad = ctx.createLinearGradient(0, horizonY, 0, height);
-        gGrad.addColorStop(0, horizonMist);
-        gGrad.addColorStop(0.08, palette.fog);
-        gGrad.addColorStop(0.18, groundTop);
-        gGrad.addColorStop(0.34, groundBase);
-        gGrad.addColorStop(1, groundBase);
-        this.cachedGroundCtx = ctx;
-        this.cachedGroundHorizonY = horizonY;
-        this.cachedGroundHeight = height;
-        this.cachedGroundFog = palette.fog;
-        this.cachedGroundMist = horizonMist;
-        this.cachedGroundTop = groundTop;
-        this.cachedGroundBase = groundBase;
-        this.cachedGroundGrad = gGrad;
+    if (!skipGroundFill) {
+      const groundBase = palette.grass[1];
+      const groundTop = palette.grass[0];
+      if (typeof ctx.createLinearGradient === 'function') {
+        if (
+          this.cachedGroundCtx !== ctx ||
+          this.cachedGroundHorizonY !== horizonY ||
+          this.cachedGroundHeight !== height ||
+          this.cachedGroundFog !== palette.fog ||
+          this.cachedGroundMist !== horizonMist ||
+          this.cachedGroundTop !== groundTop ||
+          this.cachedGroundBase !== groundBase ||
+          !this.cachedGroundGrad
+        ) {
+          const gGrad = ctx.createLinearGradient(0, horizonY, 0, height);
+          gGrad.addColorStop(0, horizonMist);
+          gGrad.addColorStop(0.08, palette.fog);
+          gGrad.addColorStop(0.18, groundTop);
+          gGrad.addColorStop(0.34, groundBase);
+          gGrad.addColorStop(1, groundBase);
+          this.cachedGroundCtx = ctx;
+          this.cachedGroundHorizonY = horizonY;
+          this.cachedGroundHeight = height;
+          this.cachedGroundFog = palette.fog;
+          this.cachedGroundMist = horizonMist;
+          this.cachedGroundTop = groundTop;
+          this.cachedGroundBase = groundBase;
+          this.cachedGroundGrad = gGrad;
+        }
+        ctx.fillStyle = this.cachedGroundGrad;
+      } else {
+        ctx.fillStyle = groundBase;
       }
-      ctx.fillStyle = this.cachedGroundGrad;
-    } else {
-      ctx.fillStyle = groundBase;
+      ctx.fillRect(0, horizonY, width, height - horizonY);
     }
-    ctx.fillRect(0, horizonY, width, height - horizonY);
 
     // -------------------------------------------------------------------------
     // 6. LAYER 1: LONTANISSIMO (Scroll ~0.10x)
@@ -1095,15 +1092,14 @@ export class Background {
       ctx.fillRect(0, seaTopY, width, 1);
       ctx.globalAlpha = 1;
 
-      // Golden setting sun reflection column on water surface directly below the sun (2px step scanline)
+      // Golden setting sun reflection column on water surface directly below the sun (batched alpha)
       const sunRefW = Math.max(16, sunR * 0.45);
       ctx.fillStyle = this.lightningAlpha > 0.2 ? lTheme.boltMid : palette.sunBottom;
+      ctx.globalAlpha = Math.min(0.85, 0.36 + pulse * 0.24);
       for (let dy = 0; dy < seaH; dy += 2) {
         const y = seaTopY + dy;
         const rip = Math.sin(renderSkyTime * 4.2 + dy * 0.75) * 2.2;
         const expand = (dy / seaH) * 22;
-        const refAlpha = (1 - (dy / seaH) * 0.4) * (0.45 + pulse * 0.28);
-        ctx.globalAlpha = Math.min(0.85, refAlpha);
         ctx.fillRect(sunX - (sunRefW + expand) * 0.5 + rip, y, sunRefW + expand, 2);
       }
       ctx.globalAlpha = 1;
@@ -1181,6 +1177,9 @@ export class Background {
       const outerCol = this.lightningAlpha > 0.2 ? lTheme.boltMid : palette.sunBottom;
       const innerCol = this.lightningAlpha > 0.2 ? lTheme.boltCore : palette.sunTop;
 
+      // 1. Outer cyan moon reflection disc (batched single globalAlpha pass)
+      ctx.fillStyle = outerCol;
+      ctx.globalAlpha = Math.min(0.8, 0.38 + pulse * 0.18);
       for (let dy = 0; dy < seaH; dy += 2) {
         const y = seaTopY + dy;
         const dyMoon = waterDy - dy;
@@ -1188,17 +1187,18 @@ export class Background {
         if (chordSq <= 0) continue;
         const hw = Math.sqrt(chordSq);
         const sinWave = Math.sin(renderSkyTime * 4.2 + dy * 0.75);
-        const normDy = dy / seaH;
-
-        // 1. Outer cyan moon reflection disc
-        ctx.fillStyle = outerCol;
-        ctx.globalAlpha = Math.min(0.8, (1 - normDy * 0.35) * (0.45 + pulse * 0.22));
         ctx.fillRect(sunX - hw + sinWave * 1.8, y, hw * 2, 2);
-
-        // 2. Inner silver moonlight core
-        const innerHw = hw * 0.52;
-        ctx.fillStyle = innerCol;
-        ctx.globalAlpha = Math.min(0.9, (1 - normDy * 0.25) * (0.62 + pulse * 0.25));
+      }
+      // 2. Inner silver moonlight core (batched single globalAlpha pass)
+      ctx.fillStyle = innerCol;
+      ctx.globalAlpha = Math.min(0.9, 0.54 + pulse * 0.22);
+      for (let dy = 0; dy < seaH; dy += 2) {
+        const y = seaTopY + dy;
+        const dyMoon = waterDy - dy;
+        const chordSq = sunRSq - dyMoon * dyMoon;
+        if (chordSq <= 0) continue;
+        const innerHw = Math.sqrt(chordSq) * 0.52;
+        const sinWave = Math.sin(renderSkyTime * 4.2 + dy * 0.75);
         ctx.fillRect(sunX - innerHw + sinWave * 1.1, y, innerHw * 2, 2);
       }
       ctx.globalAlpha = 1;
@@ -1335,125 +1335,30 @@ export class Background {
     // 7. LAYER 2: INTERMEDIO — Skyline Urbano & Antenne Radio (Scroll ~0.45x)
     // -------------------------------------------------------------------------
     const towerSpacing = CITY_SPAN / CITY_TOWERS;
-    const winPrimary = palette.starColors ? palette.starColors[0] : palette.mountainRim;
-    const winAccent = palette.starColors && palette.starColors.length > 1 ? palette.starColors[1] : palette.mountainRim;
-
-    const skylineBaseY = (isSunsetBoulevard ? horizonY - 10 : horizonY - 4) + skylinePitch;
-
-    // 7a. Shimmering Sea Reflections (Sunset Boulevard) — rendered BEHIND the skyline buildings
-    if (isSunsetBoulevard) {
-      const waterTopY = skylineBaseY;
-      const waterH = Math.max(0, horizonY + skylinePitch - waterTopY);
-
-      for (let pass = 0; pass <= Math.ceil(width / CITY_SPAN); pass++) {
-        const baseOffset = pass * CITY_SPAN - renderScroll3;
-        for (let t = 0; t < CITY_TOWERS; t++) {
-          const tx = Math.round(baseOffset + t * towerSpacing);
-          const tw = this.towerWidths[t]!;
-          if (tx + tw < -5 || tx > width + 5) continue;
-
-          const th = computeCoastalTowerHeight(t);
-          if (th < 12) continue;
-
-          const colColor = t % 2 === 0 ? winPrimary : winAccent;
-          ctx.fillStyle = colColor;
-          const refW = Math.max(3, tw - 4);
-
-          for (let dy = 0; dy < waterH; dy += 2) {
-            const y = waterTopY + dy;
-            const rip = Math.round(Math.sin(renderSkyTime * 5.5 + dy * 0.9 + t * 1.3) * 1.8);
-            const fade = (1 - dy / waterH) * (0.32 + pulse * 0.28);
-            ctx.globalAlpha = Math.max(0, Math.min(1, fade));
-            ctx.fillRect(tx + 2 + rip, y, refW, 2);
-          }
-        }
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    // 7b. Skyline buildings & window matrices (pre-baked OffscreenCanvas strip in browser; direct fallback in Node)
-    const skylineStrip = this.ensureSkylineStrip(palette);
+    const skylineBaseY = horizonY + skylinePitch;
+    const skylineHorizonY = Math.max(horizonY, skylineBaseY);
     const repeatCount = Math.ceil(width / CITY_SPAN);
-    if (skylineStrip) {
-      const stripTopY = horizonY - Background.SKYLINE_STRIP_H + skylinePitch;
-      const drawH = Background.SKYLINE_STRIP_H - Math.max(0, skylinePitch);
-      for (let pass = 0; pass <= repeatCount; pass++) {
-        const dx = Math.round(pass * CITY_SPAN - renderScroll2);
-        if (skylinePitch > 0 && drawH > 0) {
-          ctx.drawImage(skylineStrip, 0, 0, CITY_SPAN, drawH, dx, stripTopY, CITY_SPAN, drawH);
-        } else {
-          ctx.drawImage(skylineStrip, dx, stripTopY);
-        }
-      }
-      // Dynamic per-frame antenna beacons, lightning rooftop flashes, and downhill base skirts
-      for (let pass = 0; pass <= repeatCount; pass++) {
-        const baseOffset = pass * CITY_SPAN - renderScroll2;
-        for (let t = 0; t < CITY_TOWERS; t++) {
-          const tx = Math.round(baseOffset + t * towerSpacing);
-          const tw = this.towerWidths[t]!;
-          if (tx + tw < -10 || tx > width + 10) continue;
-
-          const isPierBeacon = !isSunsetBoulevard && !isAkibaNight && (t === 11 || t === 20);
-          const th = isAkibaNight ? 18 + ((t * 13 + 7) % 32) : computeCoastalTowerHeight(t);
-          if (th <= 0) continue;
-
-          if (skylinePitch < 0) {
-            ctx.fillStyle = isSunsetBoulevard ? COLOR_SUNSET_SKYLINE : COLOR_NIGHT_SKYLINE;
-            ctx.fillRect(tx, horizonY + skylinePitch, tw, -skylinePitch + 1);
-          }
-
-          const ty = skylineBaseY - th;
-          const style = this.towerStyle[t]!;
-          if (this.lightningAlpha > 0.12 && style !== 2) {
-            ctx.fillStyle = lTheme.boltMid;
-            ctx.globalAlpha = this.lightningAlpha * 0.65;
-            ctx.fillRect(tx, ty, tw, 1);
-            ctx.globalAlpha = 1;
-          }
-
-          const antH = isSunsetBoulevard ? 0 : isPierBeacon ? 10 : this.towerAntennaH[t]!;
-          if (antH > 0) {
-            const blink = Math.sin(renderSkyTime * 4.5 + this.towerBlinkPhase[t]!);
-            if (blink > 0.1 || isPierBeacon) {
-              const antX = tx + Math.floor(tw * 0.5);
-              ctx.fillStyle =
-                t === 11
-                  ? COLOR_BEACON_CYAN
-                  : t === 20
-                    ? COLOR_BEACON_RED
-                    : t % 2 === 0
-                      ? COLOR_BEACON_RED
-                      : COLOR_BEACON_CYAN;
-              ctx.fillRect(antX - 1, ty - antH - 1, 2, 2);
-            }
-          }
-        }
-      }
-    } else {
-      const skylineHorizonY = Math.max(horizonY, horizonY + skylinePitch);
-      for (let pass = 0; pass <= repeatCount; pass++) {
-        const baseOffset = pass * CITY_SPAN - renderScroll2;
-        this.drawSkylineStaticPass(
-          ctx,
-          baseOffset,
-          width,
-          skylineHorizonY,
-          skylineBaseY,
-          palette,
-          towerSpacing,
-          renderSkyTime,
-          true,
-          this.lightningAlpha,
-          lTheme.boltMid,
-        );
-      }
+    for (let pass = 0; pass <= repeatCount; pass++) {
+      const baseOffset = pass * CITY_SPAN - renderScroll2;
+      this.drawSkylineStaticPass(
+        ctx,
+        baseOffset,
+        width,
+        skylineHorizonY,
+        skylineBaseY,
+        palette,
+        towerSpacing,
+        renderSkyTime,
+        true,
+        this.lightningAlpha,
+        lTheme.boltMid,
+      );
     }
 
     // -------------------------------------------------------------------------
-    // 8. LAYER 3: TRANSIZIONE (Scroll ~0.85x) — Breakwater Horizon Wash
+    // 8. LAYER 3: TRANSIZIONE (Scroll ~0.85x) — Breakwater Horizon Wash (strictly y <= horizonY)
     // -------------------------------------------------------------------------
     const glowH = 26;
-    const glowBelowH = 16;
     const glowColor = palette.horizonGlow ?? palette.skyHorizon;
     if (
       this.cachedGlowCtx !== ctx ||
@@ -1461,13 +1366,10 @@ export class Background {
       this.cachedGlowColor !== glowColor ||
       !this.cachedGlowGrad
     ) {
-      const totalGlowH = glowH + glowBelowH;
-      const peakStop = glowH / totalGlowH;
-      const grad = ctx.createLinearGradient(0, horizonY - glowH, 0, horizonY + glowBelowH);
+      const grad = ctx.createLinearGradient(0, horizonY - glowH, 0, horizonY);
       grad.addColorStop(0, hexToRgba(glowColor, 0));
-      grad.addColorStop(peakStop * 0.45, hexToRgba(glowColor, 0.25));
-      grad.addColorStop(peakStop, hexToRgba(glowColor, 0.5));
-      grad.addColorStop(1, hexToRgba(glowColor, 0));
+      grad.addColorStop(0.45, hexToRgba(glowColor, 0.25));
+      grad.addColorStop(1, hexToRgba(glowColor, 0.5));
       this.cachedGlowCtx = ctx;
       this.cachedGlowHorizonY = horizonY;
       this.cachedGlowColor = glowColor;
@@ -1485,11 +1387,11 @@ export class Background {
     const canTranslateGlow = glowPitch !== 0 && typeof ctx.translate === 'function';
     if (canTranslateGlow) {
       ctx.save();
-      ctx.translate(0, glowPitch);
+      ctx.translate(0, Math.min(0, glowPitch));
     }
     ctx.globalAlpha = washAlpha;
     ctx.fillStyle = this.cachedGlowGrad;
-    ctx.fillRect(0, horizonY - glowH, width, glowH + glowBelowH);
+    ctx.fillRect(0, horizonY - glowH, width, glowH);
     ctx.globalAlpha = 1;
     if (canTranslateGlow) {
       ctx.restore();
@@ -1714,62 +1616,15 @@ export class Background {
   }
 
   /**
-   * Pre-renders cloud sprites for an upcoming stage palette ahead of a stage transition
-   * so switching biomes introduces zero canvas allocation or rasterization hitches.
+   * Retained as a lightweight API hook for stage transitions; clouds and skyline
+   * render directly onto the main surface to avoid cross-surface GPU sync stalls.
    */
   prewarmPalette(palette: StagePalette): void {
-    this.ensureCloudCanvases(palette);
-    this.ensureSkylineStrip(palette);
-  }
-
-  private ensureSkylineStrip(palette: StagePalette): OffscreenCanvas | null {
-    if (typeof OffscreenCanvas === 'undefined') return null;
-    const cached = this.skylineStripCache.get(palette.id);
-    if (cached) return cached;
-
-    const strip = new OffscreenCanvas(CITY_SPAN, Background.SKYLINE_STRIP_H);
-    const sCtx = strip.getContext('2d');
-    if (!sCtx) return null;
-
-    const isSunsetBoulevard = palette.id === 'og_future_funk';
-    const horizonY = Background.SKYLINE_STRIP_H;
-    const skylineBaseY = isSunsetBoulevard ? horizonY - 10 : horizonY - 4;
-    const towerSpacing = CITY_SPAN / CITY_TOWERS;
-
-    // Render pass -1 and 0 so towers crossing CITY_SPAN wrap seamlessly at x = 0 / 640
-    this.drawSkylineStaticPass(
-      sCtx,
-      -CITY_SPAN,
-      CITY_SPAN,
-      horizonY,
-      skylineBaseY,
-      palette,
-      towerSpacing,
-      0,
-      false,
-      0,
-      '',
-    );
-    this.drawSkylineStaticPass(
-      sCtx,
-      0,
-      CITY_SPAN,
-      horizonY,
-      skylineBaseY,
-      palette,
-      towerSpacing,
-      0,
-      false,
-      0,
-      '',
-    );
-
-    this.skylineStripCache.set(palette.id, strip);
-    return strip;
+    void palette;
   }
 
   private drawSkylineStaticPass(
-    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    ctx: CanvasRenderingContext2D,
     baseOffset: number,
     clipWidth: number,
     horizonY: number,
@@ -1893,62 +1748,6 @@ export class Background {
     }
   }
 
-  /**
-   * Pre-renders pixel-art clouds onto offscreen canvases with generous padding
-   * so domes are never clipped at the top, bottom, or sides.
-   */
-  private ensureCloudCanvases(palette: StagePalette): void {
-    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
-    if (this.cachedCloudPaletteId === palette.id && this.cloudCanvases[0] !== null) return;
-
-    const existing = this.cloudCanvasCache.get(palette.id);
-    if (existing) {
-      this.cloudCanvases = existing;
-      this.cachedCloudPaletteId = palette.id;
-      return;
-    }
-
-    const canvases: (HTMLCanvasElement | null)[] = [null, null, null, null, null, null];
-    const cPal = CLOUD_PALETTES[palette.id] ?? CLOUD_PALETTES.night!;
-    for (let i = 0; i < CLOUD_COUNT; i++) {
-      const cw = Math.round(this.cloudWidth[i]!);
-      const ch = Math.round(this.cloudHeight[i]!);
-      const variant = this.cloudVariant[i]!;
-      const isNear = this.cloudLayer[i] === 1;
-
-      const padX = this.cloudPadX[i]!;
-      const padTop = this.cloudPadTop[i]!;
-
-      const canvas = document.createElement('canvas');
-      canvases[i] = canvas;
-      canvas.width = Math.ceil(cw + padX * 2);
-      canvas.height = Math.ceil(ch + padTop + 2);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      this.drawCloud(
-        ctx,
-        padX,
-        padTop,
-        cw,
-        ch,
-        variant,
-        isNear,
-        cPal.body,
-        cPal.shadow,
-        cPal.baseGlow,
-        cPal.rim,
-        padX,
-        padTop,
-      );
-    }
-
-    this.cloudCanvasCache.set(palette.id, canvases);
-    this.cloudCanvases = canvases;
-    this.cachedCloudPaletteId = palette.id;
-  }
-
   private renderPixelArtClouds(
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -1957,7 +1756,6 @@ export class Background {
     yOffset = 0,
   ): void {
     const isFlashing = this.lightningAlpha > 0.1;
-    this.ensureCloudCanvases(palette);
 
     const cPal = CLOUD_PALETTES[palette.id] ?? CLOUD_PALETTES.night!;
     const bodyColor = isFlashing ? lTheme.cloudRim : cPal.body;
@@ -1976,24 +1774,12 @@ export class Background {
       const padX = this.cloudPadX[i]!;
       const padTop = this.cloudPadTop[i]!;
       const drawX = cx - padX;
-      const drawY = cy - padTop;
-      const offscreen = this.cloudCanvases[i];
-      const drawW = offscreen ? offscreen.width : cw + padX * 2;
+      const drawW = cw + padX * 2;
 
       // Frustum culling: skip clouds entirely outside the viewport
       if (drawX + drawW < 0 || drawX > width) continue;
 
       const layerAlpha = isNear ? 0.94 : 0.70;
-
-      // Fast path: single GPU blit per cloud when pre-rendered offscreen canvas is available
-      if (offscreen) {
-        ctx.globalAlpha = (isFlashing ? 0.96 : 0.88) * layerAlpha;
-        ctx.drawImage(offscreen, drawX, drawY);
-        ctx.globalAlpha = 1;
-        continue;
-      }
-
-      // Fallback path for lightning flashes or headless test environments
       ctx.globalAlpha = (isFlashing ? 0.92 : 0.88) * layerAlpha;
       this.drawCloud(
         ctx,

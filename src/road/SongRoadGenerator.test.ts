@@ -1510,7 +1510,7 @@ describe('SongRoadGenerator', () => {
           if (seg.shoreMode === 3) sawShore3 = true;
         }
       }
-      expect(sawShore1).toBe(true);
+      expect(sawShore1).toBe(false);
       expect(sawShore3).toBe(true);
 
       // Rebase preservation check on Akiba Night viaducts & ramps

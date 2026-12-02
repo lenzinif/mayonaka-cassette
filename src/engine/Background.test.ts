@@ -395,7 +395,7 @@ describe('Fase 2 — Orizzonte & Fondali in Parallasse (Background.ts)', () => {
     expect(mockWithClouds.strokeCalls).toBeGreaterThan(mockWithoutClouds.strokeCalls);
   });
 
-  it('pre-renders 16-bit clouds to offscreen canvas with padding and blits via drawImage', () => {
+  it('renders 16-bit clouds and skyline directly on main canvas without offscreen canvas allocations or drawImage stalls', () => {
     const bg = new Background();
     tuning.bgClouds = 1;
 
@@ -422,15 +422,11 @@ describe('Fase 2 — Orizzonte & Fondali in Parallasse (Background.ts)', () => {
       const mock = createMockCanvasContext();
       bg.render(mock.ctx, 640, 360, PALETTE_NIGHT_FUNK, 0, 0);
 
-      // Verify 6 offscreen cloud canvases were allocated with generous padding to prevent dome clipping
-      expect(createdCanvases.length).toBe(6);
-      for (const c of createdCanvases) {
-        expect(c.width).toBeGreaterThan(60);
-        expect(c.height).toBeGreaterThan(25);
-      }
-
-      // Fast path uses drawImage blits for visible clouds
-      expect(mock.drawImageCalls).toBeGreaterThan(0);
+      // Direct main-surface rendering avoids cross-surface GPU sync stalls
+      expect(createdCanvases.length).toBe(0);
+      expect(mock.drawImageCalls).toBe(0);
+      expect(mock.fillCalls).toBeGreaterThan(0);
+      expect(mock.strokeCalls).toBeGreaterThan(0);
     } finally {
       if (origDoc !== undefined) {
         globalThis.document = origDoc;
