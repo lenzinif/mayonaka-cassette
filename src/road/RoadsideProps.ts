@@ -256,7 +256,7 @@ function drawPalm(
   const cocoColor = isAtmospheric ? trunkColor : fogColor('#240b36', fogFactor, false);
 
   // Unified tapered curved trunk across all distances (no abrupt leaf=10 silhouette snap)
-  const tSecFrond = isAtmospheric ? 0 : detailFactor(leaf, 8, 22);
+  const tSecFrond = detailFactor(leaf, 8, 22);
   const rings = leaf >= 28 ? (trunkW >= 5 ? 6 : 4) : leaf >= 14 ? 3 : 2;
   const bandCol = blendDetail(trunkColor, trunkBandColor, tNear);
   const hiCol = blendDetail(trunkColor, trunkLightColor, tNear);
@@ -316,7 +316,7 @@ function drawPalm(
   }
 
   const fronds = 6;
-  const steps = leaf >= 24 ? 3 : 2;
+  const steps = 3;
   for (let i = 0; i < fronds; i++) {
     // Alternate intermediate fronds fade in continuously from far 3-4 fronds to full 6-frond fan
     const isSecondary = i === 1 || i === 4;

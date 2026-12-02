@@ -42,6 +42,7 @@ import {
 } from './RoadSegment';
 import { populatePowerLines } from './SceneryCorridors';
 import { CURVE, HILL } from './TrackBuilder';
+import { maxSameSignCurveBars } from './SongBlueprint';
 import { placeVignette, VIGNETTE_PREFABS } from './Vignettes';
 
 export interface CanonicalSegmentData {
@@ -332,7 +333,11 @@ export function generateSongRoad(beatMap: BeatMap, options: SongRoadOptions = {}
 
     while (barCursor < secEndBar) {
       const remainingBars = secEndBar - barCursor;
-      const chunkBars: 4 | 8 = remainingBars >= 8 ? (geoRng.bool(0.55) ? 8 : 4) : 4;
+      const isOpeningChunk = barCursor === 0;
+      const forceShortOpener =
+        isOpeningChunk && sec.role !== 'intro' && segmentsPerBar >= 116 && catalog.length > 1;
+      const chunkBars: 4 | 8 =
+        !forceShortOpener && remainingBars >= 8 ? (geoRng.bool(0.55) ? 8 : 4) : 4;
       const actualBars = Math.min(remainingBars, chunkBars);
       const isFinalChunkOfSection = barCursor + actualBars >= secEndBar;
       const chunkIsMuffled = isRangeMuffled(barCursor, barCursor + actualBars);
@@ -364,6 +369,8 @@ export function generateSongRoad(beatMap: BeatMap, options: SongRoadOptions = {}
         chunkIsMuffled,
         isPreDropSection,
         phraseIndex,
+        isOpeningChunk,
+        segmentsPerBar,
       );
       recentChunkIds.push(chunk.id);
       if (recentChunkIds.length > 3) {
@@ -1262,12 +1269,30 @@ function selectChunk(
   chunkIsMuffled: boolean,
   isPreDropSection: boolean,
   phraseIndex = 0,
+  isOpeningChunk = false,
+  segmentsPerBar = 100,
 ): RoadChunk {
   const rolePool = getChunksForRole(role, catalog);
   const pool = rolePool.length > 0 ? rolePool : catalog;
 
   const sizeMatches = pool.filter((c) => c.bars === preferredBars);
   let candidates = sizeMatches.length > 0 ? sizeMatches : pool;
+
+  if (isOpeningChunk) {
+    const openerSafe = candidates.filter(
+      (c) => c.role !== 'drop' && maxSameSignCurveBars(c) <= 3,
+    );
+    if (openerSafe.length > 0) {
+      candidates = openerSafe;
+    }
+  }
+
+  const horizonSafe = candidates.filter(
+    (c) => maxSameSignCurveBars(c) * segmentsPerBar <= 680,
+  );
+  if (horizonSafe.length > 0) {
+    candidates = horizonSafe;
+  }
 
   if (chunkIsMuffled) {
     const tunnelSized = candidates.filter((c) => c.allowedStructures.includes('tunnel'));

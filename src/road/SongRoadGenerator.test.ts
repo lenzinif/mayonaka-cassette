@@ -846,8 +846,9 @@ describe('SongRoadGenerator', () => {
       };
 
       const road = generateSongRoad(customMap, { catalog: [doubleApexChunk] });
-      // Between maneuver 0 (2 bars) and maneuver 1 (3 bars), curvature stays strictly non-zero in same direction
-      const seamSegIdx = Math.round(2 * road.segmentsPerBar);
+      // Between maneuver 1 (2.5 bars, starting at bar 1) and maneuver 2 (2.5 bars), curvature stays strictly non-zero in same direction
+      const firstChunkBars = road.chunks[0]!.bars;
+      const seamSegIdx = Math.round((firstChunkBars / 8) * 3.5 * road.segmentsPerBar);
       const windowCurves = road.segments
         .slice(seamSegIdx - 3, seamSegIdx + 4)
         .map((s) => Math.abs(s.curve));
@@ -1396,6 +1397,50 @@ describe('SongRoadGenerator', () => {
             }
           }
         }
+      }
+    });
+
+    it('prevents infinite-feeling opening curves on low-BPM groove-opening tracks and caps continuous same-sign curve runs', () => {
+      const lowBpmGrooveMap: BeatMap = {
+        ...DEFAULT_SYNTH_BEATMAP,
+        contentHash: 'sha256:cant-stop-loving-u-regression',
+        bpm: 110.35,
+        durationSec: 150.024,
+        barEnergy: new Array<number>(68).fill(0.75),
+        barBrightness: new Array<number>(68).fill(0.75),
+        sections: [
+          { startBar: 0, bars: 60, role: 'groove' },
+          { startBar: 60, bars: 4, role: 'breakdown' },
+          { startBar: 64, bars: 4, role: 'outro' },
+        ],
+      };
+
+      const road = generateSongRoad(lowBpmGrooveMap);
+      const openingChunk = road.chunks[0]!;
+      expect(openingChunk.bars).toBe(4);
+      expect(openingChunk.chunkId).not.toBe('drop-wangan-double-apex-8');
+
+      // Check longest contiguous same-sign curved run within each chunk across the entire road
+      for (const ch of road.chunks) {
+        let maxChunkSameSignSegs = 0;
+        let curRun = 0;
+        let curSign = 0;
+        const endSegment = Math.min(road.segments.length, ch.startSegment + ch.bars * road.segmentsPerBar);
+        for (let s = ch.startSegment; s < endSegment; s++) {
+          const seg = road.segments[s]!;
+          const sign = Math.abs(seg.curve) > 0.15 ? Math.sign(seg.curve) : 0;
+          if (sign === 0) {
+            curRun = 0;
+            curSign = 0;
+          } else if (sign === curSign) {
+            curRun++;
+          } else {
+            curRun = 1;
+            curSign = sign;
+          }
+          if (curRun > maxChunkSameSignSegs) maxChunkSameSignSegs = curRun;
+        }
+        expect(maxChunkSameSignSegs).toBeLessThanOrEqual(640);
       }
     });
   });
