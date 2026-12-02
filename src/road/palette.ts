@@ -86,6 +86,10 @@ export interface StagePalette {
   mountainRim: string;
   grass: readonly [string, string];
   water?: readonly [string, string];
+  urbanGround?: readonly [string, string];
+  industrialGround?: readonly [string, string];
+  coastalVerge?: readonly [string, string];
+  seawall?: readonly [string, string];
   road: readonly [string, string];
   rumble: readonly [string, string];
   lane: string;
@@ -115,6 +119,10 @@ export const PALETTE_NIGHT_FUNK: StagePalette = {
   mountainRim: '#00f0b5',
   grass: ['#080c1d', '#050713'],
   water: ['#0d1b3e', '#09132e'],
+  urbanGround: ['#13182a', '#0d111e'],
+  industrialGround: ['#0e1320', '#090d16'],
+  coastalVerge: ['#161e36', '#0f1629'],
+  seawall: ['#24304d', '#3e527a'],
   road: ['#161c2e', '#121724'],
   rumble: ['#00f0b5', '#e6195e'],
   lane: '#80f6ff',
@@ -144,6 +152,10 @@ export const PALETTE_OG_FUTURE_FUNK: StagePalette = {
   mountainRim: '#fff2c2',
   grass: ['#210933', '#160524'],
   water: ['#3c1354', '#2c0d42'],
+  urbanGround: ['#2e1244', '#220b34'],
+  industrialGround: ['#251136', '#190a26'],
+  coastalVerge: ['#36184c', '#29103b'],
+  seawall: ['#4d2263', '#823f8f'],
   road: ['#291b38', '#20152d'],
   rumble: ['#ff2a75', '#ffd319'],
   lane: '#fff2c2',
@@ -173,6 +185,10 @@ export const PALETTE_VAPORFUNK: StagePalette = {
   mountainRim: '#48bfe3',
   grass: ['#2a203f', '#1e162e'],
   water: ['#433266', '#332552'],
+  urbanGround: ['#382c4f', '#2b213f'],
+  industrialGround: ['#302744', '#231c33'],
+  coastalVerge: ['#42355c', '#33284a'],
+  seawall: ['#574675', '#876ea8'],
   road: ['#2f283d', '#272133'],
   rumble: ['#48bfe3', '#c77dff'],
   lane: '#f8f9fa',
@@ -202,6 +218,10 @@ export const PALETTE_AKIBA_NOON: StagePalette = {
   mountainRim: '#ffffff',
   grass: ['#4d5e2e', '#3a4721'],
   water: ['#2c6ca3', '#23598a'],
+  urbanGround: ['#686a70', '#54565c'],
+  industrialGround: ['#4c4d52', '#3a3b40'],
+  coastalVerge: ['#727478', '#5e6064'],
+  seawall: ['#83868e', '#aeb2ba'],
   road: ['#32353b', '#1e2025'],
   rumble: ['#b83232', '#eee3cb'],
   lane: '#fffdf5',
@@ -231,6 +251,10 @@ export const PALETTE_AKIBA_NIGHT: StagePalette = {
   mountainRim: '#00f5d4',
   grass: ['#080a1c', '#04050e'],
   water: ['#101a4d', '#0b1238'],
+  urbanGround: ['#121526', '#0c0e1c'],
+  industrialGround: ['#0c0e1c', '#070912'],
+  coastalVerge: ['#151930', '#0e1124'],
+  seawall: ['#242b4d', '#3f4d85'],
   road: ['#10121a', '#0a0c12'],
   rumble: ['#ffee32', '#ff007f'],
   lane: '#00f0ff',
@@ -285,6 +309,10 @@ interface MutableStagePalette {
   mountainRim: string;
   grass: [string, string];
   water?: [string, string];
+  urbanGround?: [string, string];
+  industrialGround?: [string, string];
+  coastalVerge?: [string, string];
+  seawall?: [string, string];
   road: [string, string];
   rumble: [string, string];
   lane: string;
@@ -349,6 +377,22 @@ export function createMutablePaletteClone(base: StagePalette): StagePalette {
     water: [
       base.water?.[0] ?? base.grass[0],
       base.water?.[1] ?? base.grass[1],
+    ],
+    urbanGround: [
+      base.urbanGround?.[0] ?? base.grass[0],
+      base.urbanGround?.[1] ?? base.grass[1],
+    ],
+    industrialGround: [
+      base.industrialGround?.[0] ?? base.grass[0],
+      base.industrialGround?.[1] ?? base.grass[1],
+    ],
+    coastalVerge: [
+      base.coastalVerge?.[0] ?? base.grass[0],
+      base.coastalVerge?.[1] ?? base.grass[1],
+    ],
+    seawall: [
+      base.seawall?.[0] ?? '#24304d',
+      base.seawall?.[1] ?? '#3e527a',
     ],
     road: [base.road[0], base.road[1]],
     rumble: [base.rumble[0], base.rumble[1]],
@@ -422,6 +466,38 @@ export function blendStagePalette(
   }
   m.water[0] = lerpHexColor(fromWater0, toWater0, clampedT);
   m.water[1] = lerpHexColor(fromWater1, toWater1, clampedT);
+
+  const fromUrban0 = from.urbanGround?.[0] ?? from.grass[0];
+  const toUrban0 = to.urbanGround?.[0] ?? to.grass[0];
+  const fromUrban1 = from.urbanGround?.[1] ?? from.grass[1];
+  const toUrban1 = to.urbanGround?.[1] ?? to.grass[1];
+  if (!m.urbanGround) m.urbanGround = [fromUrban0, fromUrban1];
+  m.urbanGround[0] = lerpHexColor(fromUrban0, toUrban0, clampedT);
+  m.urbanGround[1] = lerpHexColor(fromUrban1, toUrban1, clampedT);
+
+  const fromInd0 = from.industrialGround?.[0] ?? from.grass[0];
+  const toInd0 = to.industrialGround?.[0] ?? to.grass[0];
+  const fromInd1 = from.industrialGround?.[1] ?? from.grass[1];
+  const toInd1 = to.industrialGround?.[1] ?? to.grass[1];
+  if (!m.industrialGround) m.industrialGround = [fromInd0, fromInd1];
+  m.industrialGround[0] = lerpHexColor(fromInd0, toInd0, clampedT);
+  m.industrialGround[1] = lerpHexColor(fromInd1, toInd1, clampedT);
+
+  const fromVerge0 = from.coastalVerge?.[0] ?? from.grass[0];
+  const toVerge0 = to.coastalVerge?.[0] ?? to.grass[0];
+  const fromVerge1 = from.coastalVerge?.[1] ?? from.grass[1];
+  const toVerge1 = to.coastalVerge?.[1] ?? to.grass[1];
+  if (!m.coastalVerge) m.coastalVerge = [fromVerge0, fromVerge1];
+  m.coastalVerge[0] = lerpHexColor(fromVerge0, toVerge0, clampedT);
+  m.coastalVerge[1] = lerpHexColor(fromVerge1, toVerge1, clampedT);
+
+  const fromWall0 = from.seawall?.[0] ?? '#24304d';
+  const toWall0 = to.seawall?.[0] ?? '#24304d';
+  const fromWall1 = from.seawall?.[1] ?? '#3e527a';
+  const toWall1 = to.seawall?.[1] ?? '#3e527a';
+  if (!m.seawall) m.seawall = [fromWall0, fromWall1];
+  m.seawall[0] = lerpHexColor(fromWall0, toWall0, clampedT);
+  m.seawall[1] = lerpHexColor(fromWall1, toWall1, clampedT);
 
   m.road[0] = lerpHexColor(from.road[0], to.road[0], clampedT);
   m.road[1] = lerpHexColor(from.road[1], to.road[1], clampedT);

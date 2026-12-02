@@ -1,3 +1,4 @@
+import type { EnvironmentArchetypeId } from './EnvironmentArchetypes';
 import { clamp01, smoothstep } from './RoadProjection';
 import {
   getPropDepthClearance,
@@ -45,11 +46,38 @@ export type PropKind =
   | 'torii'
   | 'toro';
 
+export const BRIDGE_DECK_CLEARANCE = 1400;
+export const VIADUCT_DECK_CLEARANCE = 1200;
+export const COSTIERO_QUAY_OFFSET = 6.2;
+export const LAND_QUAY_MAX_OFFSET = 6.5;
+export const BRIDGE_ABUTMENT_QUAY_OFFSET = 1.35;
+export const QUAY_APPROACH_BARS = 0.65;
+export const VIADUCT_RAMP_BARS = 0.4;
+
+export function isBayStage(stageId: string): boolean {
+  return (
+    stageId === 'night' ||
+    stageId === 'og_future_funk' ||
+    stageId === 'vaporfunk' ||
+    stageId === 'vaporwave' ||
+    stageId === 'coastal'
+  );
+}
+
 export type SegmentEnvironment =
   | 'standard'
   | 'bridge'
   | 'viaduct'
   | 'tunnel';
+
+/**
+ * Lateral shore / quay topology mode for a segment:
+ * - `0`: Full inland ground (`urbano` / `semiurbano` / Akiba).
+ * - `1`: Coastal bayfront terrace (`costiero`: solid promenade inside `±quayOuterOffset`, 3D seawall + bay outside).
+ * - `2`: Reserved for single-sided coast.
+ * - `3`: Bridge harbor quay approach/exit (`banchina` tapering smoothly to `±1.35` at abutment).
+ */
+export type ShoreMode = 0 | 1 | 2 | 3;
 
 /**
  * Depth bands for roadside props (docs/DESIGN.md §2 Fase 1):
@@ -490,6 +518,18 @@ export interface RoadSegment {
   env?: SegmentEnvironment;
   /** Beat-synced ceiling fluorescent light bar inside `env === 'tunnel'` spans (S1). */
   tunnelLight?: boolean;
+  /** Environmental archetype driving coherent ground & prop styling. */
+  archetype?: EnvironmentArchetypeId;
+  /** Shore/quay topology mode (`0` inland, `1` coastal bayfront, `3` bridge harbor quay). */
+  shoreMode?: ShoreMode;
+  /** Normalized bridge approach/exit quay taper progress in `[0, 1]`. */
+  shoreBlend?: number;
+  /** Outer half-width (in road half-widths) of the raised terrace/quay before the 3D seawall drop. */
+  quayOuterOffset?: number;
+  /** Real 3D world Y of the underlying bay water (`bridge`/`costiero`) or lower urban street (`viaduct`). */
+  basePlaneWorldY?: number;
+  /** Viaduct approach/exit concrete retaining ramp factor in `[0, 1]`. */
+  viaductRampFactor?: number;
 }
 
 export interface Track {

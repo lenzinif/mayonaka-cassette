@@ -1,7 +1,7 @@
 # Handoff: Pseudo-3D Overhaul v2 — Step 3 (Coherent 3D Terrain, Banchina Quay & Bridge/Viaduct Piers)
 
-- **Status:** `Open` (Blocked on Step 1 `1280×720` `>= 60 s` baseline)
-- **Date:** `2026-12-01`
+- **Status:** `In Progress — Awaiting Visual Approval` (Implemented & verified at `1280×720`, `>= 64 s`)
+- **Date:** `2026-12-02`
 - **Target Branch:** `feat/pseudo-3d-v2`
 - **Area:** Pseudo-3D ground geometry, coastal/bay topology, harbor `banchina`, bridge piers, viaduct ramps
 - **Affected Source Files:**
@@ -11,6 +11,7 @@
   - `src/road/HorizonAssembler.ts`
   - `src/road/palette.ts`
   - `src/road/RoadRenderer.ts`
+  - `src/engine/Game.ts` (`sunOffsetNorm` 1-line wiring)
   - Tests: `src/road/RoadRenderer.test.ts`, `src/road/BiomeCoherence.test.ts`, `src/road/SongRoadGenerator.test.ts`
 
 ---
@@ -51,3 +52,36 @@ You may inspect the terrain/topology diff on the archive branch (`git show 925a5
 2. `>= 60 s` `1280×720` live Chromium benchmark on `city_night` and `barbarian` (Dev Console closed) holds `pct60Fps >= 99%` and `p95FrameMs <= 16.7 ms` with no `renderRoad` regression vs Step 1 baseline (`syncGpuProbe` table reported).
 3. `npm run check` exits `0`.
 4. User approves visuals & FPS report before moving to Step 4.
+
+---
+
+## 5. Recorded Step 3 Benchmark Comparison (`1280×720`, Console Closed)
+
+### Uninterrupted `>= 64 s` Session Results
+
+| Metric | `city_night` Step 1 | `city_night` Step 3 | `barbarian` Step 1 | `barbarian` Step 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Duration / Frames | `62 s` / `3715` | `64.2 s` / `3852` | `62 s` / `3719` | `65.2 s` / `3913` |
+| `session.avgFps` | `60` | **`60`** | `60` | **`60`** |
+| `session.minFps` | `54` | **`60`** | `60` | **`60`** |
+| `session.pct60Fps` | `100%` | **`100%`** | `100%` | **`100%`** |
+| `session.avgFrameMs` | `16.68 ms` | **`16.67 ms`** | `16.67 ms` | **`16.67 ms`** |
+| `session.p95FrameMs` | `16.8 ms` | **`16.8 ms`** | `17.0 ms` | **`16.8 ms`** |
+| `session.maxFrameMs` | `66.7 ms` | **`17.7 ms`** | `17.4 ms` | `19.7 ms` |
+| `session.droppedFrames` | `1` | **`0`** | `0` | `1` |
+| Histogram (`60 / 45-59 / 30-44 / <30`) | `3714 / 0 / 0 / 1` | **`3852 / 0 / 0 / 0`** | `3719 / 0 / 0 / 0` | `3912 / 1 / 0 / 0` |
+
+### `syncGpuProbe` Subsystem Breakdown (Step 1 vs Step 3)
+
+| Track / Config | Step 1 `avgFps` / `pct60` | Step 3 `avgFps` / `pct60` | Step 1 `roadRenderMs` | Step 3 `roadRenderMs` | Step 3 `slices / props / traffic` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `city_night` `all_enabled_sync` (`8 s`) | `45.3` / `70.4%` | **`60` / `100%`** | `1.43 ms` | `1.52 ms` | `0.45 / 0.16 / 0.06 ms` |
+| `city_night` `renderBg: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `1.48 ms` | `2.34 ms` | `0.62 / 0.27 / 0.07 ms` |
+| `city_night` `renderRoad: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `0.02 ms` | `0.01 ms` | `0.62 / 0.27 / 0.07 ms` |
+| `city_night` `renderProps: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `1.11 ms` | `1.36 ms` | `0.41 / 0.00 / 0.07 ms` |
+| `city_night` `renderTraffic: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `1.30 ms` | `1.74 ms` | `0.51 / 0.12 / 0.00 ms` |
+| `barbarian` `all_enabled_sync` (`8 s`) | `60.0` / `100%` | **`60` / `100%`** | `1.09 ms` | `1.32 ms` | `0.31 / 0.14 / 0.07 ms` |
+| `barbarian` `renderBg: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `1.51 ms` | `2.37 ms` | `0.45 / 0.56 / 0.07 ms` |
+| `barbarian` `renderRoad: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `0.02 ms` | `0.00 ms` | `0.45 / 0.56 / 0.07 ms` |
+| `barbarian` `renderProps: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `0.92 ms` | `1.17 ms` | `0.32 / 0.00 / 0.07 ms` |
+| `barbarian` `renderTraffic: false` (`5 s`) | `60.0` / `100%` | `60` / `100%` | `1.00 ms` | `1.85 ms` | `0.44 / 0.37 / 0.00 ms` |

@@ -207,6 +207,38 @@ describe('Fase 5 & Phase B — Biome Coherence, Environmental Archetypes & Stage
       expect(totalBusStopInUrban).toBeGreaterThan(0);
     });
 
+    it('enforces bay vs inland shoreMode and viaductRampFactor coherence across stages', () => {
+      for (const stageId of ['akiba_night', 'akiba_noon'] as const) {
+        const akibaRoad = generateSongRoad(DEFAULT_SYNTH_BEATMAP, { stageId });
+        expect(akibaRoad.segments.some((s) => s.shoreMode === 1 || s.shoreMode === 3)).toBe(false);
+        expect(akibaRoad.segments.some((s) => s.env === 'bridge')).toBe(false);
+        expect(akibaRoad.segments.some((s) => s.env === 'standard' && (s.viaductRampFactor ?? 0) > 0)).toBe(true);
+        for (const seg of akibaRoad.segments) {
+          if (seg.env === 'viaduct') {
+            expect(seg.viaductRampFactor ?? 0).toBe(0);
+          }
+        }
+      }
+
+      for (const stageId of ['night', 'og_future_funk'] as const) {
+        const bayRoad = generateSongRoad(DEFAULT_SYNTH_BEATMAP, { stageId });
+        const bridgeApproachSegs = bayRoad.segments.filter((s) => s.shoreMode === 3);
+        expect(bridgeApproachSegs.length).toBeGreaterThan(0);
+        for (const seg of bridgeApproachSegs) {
+          expect(seg.env).toBe('standard');
+          expect(seg.quayOuterOffset).toBeGreaterThanOrEqual(1.35);
+          expect(seg.quayOuterOffset).toBeLessThanOrEqual(6.5);
+          expect(seg.basePlaneWorldY).toBeDefined();
+        }
+        const coastalSegs = bayRoad.segments.filter((s) => s.shoreMode === 1);
+        expect(coastalSegs.length).toBeGreaterThan(0);
+        for (const seg of coastalSegs) {
+          expect(seg.archetype).toBe('costiero');
+          expect(seg.quayOuterOffset).toBeCloseTo(6.2, 4);
+        }
+      }
+    });
+
     it('places zone transitions strictly on musical section boundaries with coherent multi-bar acts', () => {
       const road = generateSongRoad(DEFAULT_SYNTH_BEATMAP, { stageId: 'night' });
       const distinctActs = new Set(road.chunks.map((c) => c.archetype));

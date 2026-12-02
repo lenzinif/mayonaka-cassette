@@ -10,18 +10,28 @@ import {
   PROP_REGISTRY,
 } from './PropRegistry';
 import {
+  BRIDGE_ABUTMENT_QUAY_OFFSET,
+  BRIDGE_DECK_CLEARANCE,
+  COSTIERO_QUAY_OFFSET,
   createPoint,
+  isBayStage,
   isOverheadProp,
+  LAND_QUAY_MAX_OFFSET,
   PROP_BAND_RANGES,
+  QUAY_APPROACH_BARS,
   resolveSegmentPropOverlaps,
   sortSingleSegmentSprites,
+  VIADUCT_DECK_CLEARANCE,
+  VIADUCT_RAMP_BARS,
   type PropBand,
   type PropKind,
   type RoadSegment,
   type RoadSprite,
   type SegmentEnvironment,
+  type ShoreMode,
   type Track,
 } from './RoadSegment';
+import { smoothstep } from './RoadProjection';
 import {
   createPowerLineStreamState,
   emitStreamedPowerLinesForSegment,
@@ -174,6 +184,7 @@ export class HorizonAssembler {
 
   private prevCurve = 0;
   private prevWorldY = 0;
+  private coastalWaterY = -820;
   private estSpeed = 9000;
   private currentStretchRatio = 1.0;
 
@@ -344,6 +355,7 @@ export class HorizonAssembler {
     this.activeForkChoice = forkChoice;
     this.prevCurve = 0;
     this.prevWorldY = 0;
+    this.coastalWaterY = -820;
     this.estSpeed = blueprint.referenceSpeed;
     this.currentStretchRatio = 1.0;
     this.spritePoolCursor = 0;
@@ -475,6 +487,12 @@ export class HorizonAssembler {
         p2Y: number;
         env: SegmentEnvironment;
         tunnelLight: boolean | undefined;
+        archetype: EnvironmentArchetypeId | undefined;
+        shoreMode: ShoreMode | undefined;
+        shoreBlend: number | undefined;
+        quayOuterOffset: number | undefined;
+        basePlaneWorldY: number | undefined;
+        viaductRampFactor: number | undefined;
         barF: number;
         sprites: RoadSprite[];
       }>(count);
@@ -488,6 +506,12 @@ export class HorizonAssembler {
           p2Y: src.p2.worldY,
           env: src.env ?? 'standard',
           tunnelLight: src.tunnelLight,
+          archetype: src.archetype,
+          shoreMode: src.shoreMode,
+          shoreBlend: src.shoreBlend,
+          quayOuterOffset: src.quayOuterOffset,
+          basePlaneWorldY: src.basePlaneWorldY,
+          viaductRampFactor: src.viaductRampFactor,
           barF: this.track.slotBarFloat[oldAbs & STREAMING_RING_MASK] ?? 0,
           sprites: src.sprites.slice(),
         };
@@ -508,6 +532,12 @@ export class HorizonAssembler {
         dst.stripe = Math.floor(dstIdx / RUMBLE_LENGTH) % 2 === 0 ? 0 : 1;
         dst.env = item.env;
         dst.tunnelLight = item.tunnelLight;
+        dst.archetype = item.archetype;
+        dst.shoreMode = item.shoreMode;
+        dst.shoreBlend = item.shoreBlend;
+        dst.quayOuterOffset = item.quayOuterOffset;
+        dst.basePlaneWorldY = item.basePlaneWorldY;
+        dst.viaductRampFactor = item.viaductRampFactor;
         dst.sprites.length = 0;
         for (let k = 0; k < item.sprites.length; k++) {
           dst.sprites.push(item.sprites[k]!);
@@ -996,6 +1026,7 @@ export class HorizonAssembler {
     seg.env = sample.env;
     seg.sprites.length = 0;
     seg.tunnelLight = undefined;
+    this.assignStreamingSpatialMeta(seg, activeBp, prevBar, sample.env, sample.archetype, p1Y);
 
     this.track.slotBarFloat[slot] = prevBar;
 
@@ -1401,8 +1432,12 @@ export class HorizonAssembler {
       },
     );
 
-    // Schedule composite vignettes when crossing their bar coordinate (never near special env transitions)
-    if (chunk.vignettes.length > 0 && !this.isNearSpecialEnvBoundary(bp, prevBar, 0.45)) {
+    // Schedule composite vignettes when crossing their bar coordinate (never near special env transitions or bridge quays)
+    if (
+      chunk.vignettes.length > 0 &&
+      seg.shoreMode !== 3 &&
+      !this.isNearSpecialEnvBoundary(bp, prevBar, 0.75)
+    ) {
       if (this.lastVignetteChunkChecked !== chunk.chunkIndex) {
         this.lastVignetteChunkChecked = chunk.chunkIndex;
         this.lastVignetteIdxEmitted = -1;
@@ -1454,8 +1489,140 @@ export class HorizonAssembler {
       }
     }
 
+    this.clampAndPruneShorePropsForSeg(seg);
     this.resolveSegOverlaps(absSeg, seg.sprites);
     sortSingleSegmentSprites(seg.sprites);
+  }
+
+  private assignStreamingSpatialMeta(
+    seg: RoadSegment,
+    bp: SongBlueprint,
+    barFloat: number,
+    env: SegmentEnvironment,
+    archetype: EnvironmentArchetypeId,
+    p1Y: number,
+  ): void {
+    seg.archetype = archetype;
+    seg.shoreMode = 0;
+    seg.shoreBlend = 0;
+    seg.quayOuterOffset = undefined;
+    seg.basePlaneWorldY = undefined;
+    seg.viaductRampFactor = 0;
+
+    const bayStage = isBayStage(bp.stageId);
+    const spans = bp.elevatedSpans;
+
+    for (let i = 0; i < spans.length; i++) {
+      const span = spans[i]!;
+      if (span.kind === 'bridge' && bayStage) {
+        const waterWorldY = span.minNominalY - BRIDGE_DECK_CLEARANCE;
+        if (env === 'bridge' && barFloat >= span.startBar - 0.05 && barFloat <= span.endBar + 0.05) {
+          seg.shoreMode = 0;
+          seg.shoreBlend = 1;
+          seg.quayOuterOffset = BRIDGE_ABUTMENT_QUAY_OFFSET;
+          seg.basePlaneWorldY = Math.min(waterWorldY, p1Y - 680);
+          this.coastalWaterY = seg.basePlaneWorldY;
+          return;
+        }
+        if (env === 'standard') {
+          const distBefore = span.startBar - barFloat;
+          const distAfter = barFloat - span.endBar;
+          if (distBefore > 0 && distBefore <= QUAY_APPROACH_BARS) {
+            const t = smoothstep(1 - distBefore / QUAY_APPROACH_BARS);
+            const landStartOff =
+              archetype === 'costiero' ? COSTIERO_QUAY_OFFSET : LAND_QUAY_MAX_OFFSET;
+            seg.shoreMode = 3;
+            seg.shoreBlend = t;
+            seg.quayOuterOffset =
+              t >= 1 ? BRIDGE_ABUTMENT_QUAY_OFFSET : landStartOff * (1 - t) + BRIDGE_ABUTMENT_QUAY_OFFSET * t;
+            seg.basePlaneWorldY = Math.min(waterWorldY, p1Y - 680);
+            this.coastalWaterY = seg.basePlaneWorldY;
+            return;
+          }
+          if (distAfter >= 0 && distAfter <= QUAY_APPROACH_BARS) {
+            const t = smoothstep(1 - distAfter / QUAY_APPROACH_BARS);
+            const landEndOff =
+              archetype === 'costiero' ? COSTIERO_QUAY_OFFSET : LAND_QUAY_MAX_OFFSET;
+            seg.shoreMode = 3;
+            seg.shoreBlend = t;
+            seg.quayOuterOffset =
+              t >= 1 ? BRIDGE_ABUTMENT_QUAY_OFFSET : landEndOff * (1 - t) + BRIDGE_ABUTMENT_QUAY_OFFSET * t;
+            seg.basePlaneWorldY = Math.min(waterWorldY, p1Y - 680);
+            this.coastalWaterY = seg.basePlaneWorldY;
+            return;
+          }
+        }
+      } else if (span.kind === 'viaduct') {
+        const viaductGroundY = span.minNominalY - VIADUCT_DECK_CLEARANCE;
+        if (env === 'viaduct' && barFloat >= span.startBar - 0.05 && barFloat <= span.endBar + 0.05) {
+          seg.viaductRampFactor = 0;
+          seg.basePlaneWorldY = Math.min(viaductGroundY, p1Y - 650);
+          return;
+        }
+        if (env === 'standard') {
+          const distBefore = span.startBar - barFloat;
+          const distAfter = barFloat - span.endBar;
+          if (distBefore > 0 && distBefore <= VIADUCT_RAMP_BARS) {
+            seg.viaductRampFactor = smoothstep(1 - distBefore / VIADUCT_RAMP_BARS);
+            seg.basePlaneWorldY = Math.min(viaductGroundY, p1Y - 480);
+            return;
+          }
+          if (distAfter >= 0 && distAfter <= VIADUCT_RAMP_BARS) {
+            seg.viaductRampFactor = smoothstep(1 - distAfter / VIADUCT_RAMP_BARS);
+            seg.basePlaneWorldY = Math.min(viaductGroundY, p1Y - 480);
+            return;
+          }
+        }
+      }
+    }
+
+    if (bayStage && env === 'standard' && archetype === 'costiero') {
+      const targetWaterY = p1Y - 820;
+      this.coastalWaterY += (targetWaterY - this.coastalWaterY) * 0.12;
+      seg.shoreMode = 1;
+      seg.shoreBlend = 0;
+      seg.quayOuterOffset = COSTIERO_QUAY_OFFSET;
+      seg.basePlaneWorldY = Math.min(this.coastalWaterY, p1Y - 680);
+    } else if (env === 'bridge' && bayStage) {
+      seg.shoreMode = 0;
+      seg.shoreBlend = 1;
+      seg.quayOuterOffset = BRIDGE_ABUTMENT_QUAY_OFFSET;
+      seg.basePlaneWorldY = p1Y - BRIDGE_DECK_CLEARANCE;
+      this.coastalWaterY = seg.basePlaneWorldY;
+    } else if (env === 'viaduct') {
+      seg.viaductRampFactor = 0;
+      seg.basePlaneWorldY = p1Y - VIADUCT_DECK_CLEARANCE;
+    }
+  }
+
+  private clampAndPruneShorePropsForSeg(seg: RoadSegment): void {
+    const mode = seg.shoreMode ?? 0;
+    if (mode === 0 || seg.sprites.length === 0) return;
+    const qOff = seg.quayOuterOffset ?? COSTIERO_QUAY_OFFSET;
+    const maxLandOff = Math.max(1.25, qOff - 0.32);
+
+    let w = 0;
+    for (let i = 0; i < seg.sprites.length; i++) {
+      const sp = seg.sprites[i]!;
+      const absOff = Math.abs(sp.offset);
+      if (isOverheadProp(sp.kind) || absOff <= maxLandOff) {
+        seg.sprites[w++] = sp;
+        continue;
+      }
+      if (mode === 1) {
+        if (sp.kind === 'building') {
+          seg.sprites[w++] = sp;
+        } else if (sp.kind !== 'pylon') {
+          sp.offset = (sp.offset < 0 ? -1 : 1) * maxLandOff;
+          seg.sprites[w++] = sp;
+        }
+        continue;
+      }
+      if (absOff <= 1.45 || sp.kind === 'billboard') {
+        seg.sprites[w++] = sp;
+      }
+    }
+    seg.sprites.length = w;
   }
 
   private scheduleVignetteMembers(vig: BlueprintVignettePlacement, anchorAbsSeg: number): void {

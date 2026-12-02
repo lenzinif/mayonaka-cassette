@@ -19,7 +19,17 @@ import {
   type TrafficProfile,
 } from './RoadChunks';
 import { easeIn, easeInOut } from './RoadProjection';
-import type { SegmentEnvironment } from './RoadSegment';
+import {
+  BRIDGE_ABUTMENT_QUAY_OFFSET,
+  BRIDGE_DECK_CLEARANCE,
+  COSTIERO_QUAY_OFFSET,
+  isBayStage,
+  LAND_QUAY_MAX_OFFSET,
+  QUAY_APPROACH_BARS,
+  VIADUCT_DECK_CLEARANCE,
+  VIADUCT_RAMP_BARS,
+  type SegmentEnvironment,
+} from './RoadSegment';
 import {
   planPowerLineRuns,
   type BlueprintPowerLineCrossing,
@@ -105,6 +115,74 @@ export interface BlueprintChunk {
   readonly vignettes: readonly BlueprintVignettePlacement[];
 }
 
+export {
+  BRIDGE_ABUTMENT_QUAY_OFFSET,
+  BRIDGE_DECK_CLEARANCE,
+  COSTIERO_QUAY_OFFSET,
+  isBayStage,
+  LAND_QUAY_MAX_OFFSET,
+  QUAY_APPROACH_BARS,
+  VIADUCT_DECK_CLEARANCE,
+  VIADUCT_RAMP_BARS,
+};
+
+export interface ElevatedSpanBaseline {
+  readonly kind: 'bridge' | 'viaduct';
+  readonly startBar: number;
+  readonly endBar: number;
+  readonly minNominalY: number;
+}
+
+export function computeElevatedSpanBaselines(
+  barEnv: readonly SegmentEnvironment[],
+  chunks: readonly {
+    readonly startBar: number;
+    readonly bars: number;
+    readonly maneuvers: readonly {
+      readonly startBarOffset: number;
+      readonly bars: number;
+      readonly startY: number;
+      readonly endY: number;
+    }[];
+  }[],
+): ElevatedSpanBaseline[] {
+  const spans: ElevatedSpanBaseline[] = [];
+  const n = barEnv.length;
+  let cursor = 0;
+  while (cursor < n) {
+    const env = barEnv[cursor];
+    if (env !== 'bridge' && env !== 'viaduct') {
+      cursor++;
+      continue;
+    }
+    const startBar = cursor;
+    while (cursor < n && barEnv[cursor] === env) {
+      cursor++;
+    }
+    const endBar = cursor;
+    let minY = Infinity;
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      const ch = chunks[cIdx]!;
+      if (ch.startBar + ch.bars <= startBar || ch.startBar >= endBar) continue;
+      for (let mIdx = 0; mIdx < ch.maneuvers.length; mIdx++) {
+        const m = ch.maneuvers[mIdx]!;
+        const mStart = ch.startBar + m.startBarOffset;
+        const mEnd = mStart + m.bars;
+        if (mEnd <= startBar || mStart >= endBar) continue;
+        if (m.startY < minY) minY = m.startY;
+        if (m.endY < minY) minY = m.endY;
+      }
+    }
+    spans.push({
+      kind: env,
+      startBar,
+      endBar,
+      minNominalY: Number.isFinite(minY) ? minY : 0,
+    });
+  }
+  return spans;
+}
+
 export interface SongBlueprint {
   readonly contentHash: string;
   readonly seed: string;
@@ -123,6 +201,8 @@ export interface SongBlueprint {
   readonly barEnv: readonly SegmentEnvironment[];
   /** Per-bar archetype, length = `totalBars`. */
   readonly barArchetypes: readonly EnvironmentArchetypeId[];
+  /** Contiguous bridge & viaduct spans with precomputed minimum nominal elevation. */
+  readonly elevatedSpans: readonly ElevatedSpanBaseline[];
   readonly dropMarkers: readonly DropMarker[];
   readonly syncAnchors: readonly SyncAnchor[];
   readonly tunnelSpans: readonly MuffledSpan[];
@@ -786,6 +866,7 @@ export function compileSongBlueprint(
     nominalSegmentsPerBar,
     segmentLength,
   );
+  const elevatedSpans = computeElevatedSpanBaselines(barEnv, chunks);
 
   return {
     contentHash: beatMap.contentHash,
@@ -803,6 +884,7 @@ export function compileSongBlueprint(
     chunks,
     barEnv,
     barArchetypes: zonePlan.barArchetypes,
+    elevatedSpans,
     dropMarkers,
     syncAnchors,
     tunnelSpans,

@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { detectMuffledSpans } from './EnvironmentArchetypes';
 import { defineChunk, getChunksForRole, ROAD_CHUNKS, type RoadChunk, validateRoadChunk } from './RoadChunks';
 import { getPropLateralHalfWidth, isOverheadProp } from './RoadSegment';
+import { HorizonAssembler, STREAMING_RING_MASK } from './HorizonAssembler';
+import { compileSongBlueprint } from './SongBlueprint';
 import { CURVE, HILL } from './TrackBuilder';
 import {
   barToWorldZ,
@@ -1441,6 +1443,124 @@ describe('SongRoadGenerator', () => {
           if (curRun > maxChunkSameSignSegs) maxChunkSameSignSegs = curRun;
         }
         expect(maxChunkSameSignSegs).toBeLessThanOrEqual(640);
+      }
+    });
+
+    it('preserves Step 3 spatial topology metadata across canonical, stitchHorizonToTargetZ, restoreCanonicalTrack, and drop billboards on shoreMode === 3', () => {
+      const road = generateSongRoad(DEFAULT_SYNTH_BEATMAP, { stageId: 'night' });
+      const approachIdx = road.segments.findIndex((s) => s.shoreMode === 3);
+      expect(approachIdx).toBeGreaterThan(10);
+
+      // Verify shoreMode === 3 keeps Band A props (<= 1.45) and drop-marker twin billboards, while pruning outer submerged props
+      for (const map of [DEFAULT_SYNTH_BEATMAP, BUNDLED_WANGAN_BEATMAP, BUNDLED_COASTAL_BEATMAP]) {
+        const bayRoad = generateSongRoad(map, { stageId: 'night' });
+        for (const seg of bayRoad.segments) {
+          if (seg.shoreMode === 3) {
+            const maxQuayPropOff = Math.max(1.45, (seg.quayOuterOffset ?? 6.2) - 0.32);
+            for (const sp of seg.sprites) {
+              if (!isOverheadProp(sp.kind) && sp.kind !== 'billboard') {
+                expect(Math.abs(sp.offset)).toBeLessThanOrEqual(maxQuayPropOff);
+              }
+            }
+          }
+        }
+        for (const dm of bayRoad.dropMarkers) {
+          const dropSeg = bayRoad.segments[dm.segmentIndex]!;
+          if (dropSeg.env === 'standard') {
+            let nearBlocked = false;
+            for (let d = -8; d <= 8; d++) {
+              const nb = bayRoad.segments[dm.segmentIndex + d];
+              if (!nb) continue;
+              if (
+                nb.env === 'tunnel' ||
+                (Math.abs(d) <= 4 &&
+                  (nb.env === 'bridge' ||
+                    nb.env === 'viaduct' ||
+                    nb.sprites.some((sp) => isOverheadProp(sp.kind))))
+              ) {
+                nearBlocked = true;
+                break;
+              }
+            }
+            if (!nearBlocked) {
+              expect(dropSeg.sprites.some((sp) => sp.kind === 'billboard')).toBe(true);
+            }
+          }
+        }
+      }
+
+      // Also verify HorizonAssembler emits matching spatial topology metadata across bridge approaches and viaducts
+      const bpNight = compileSongBlueprint(DEFAULT_SYNTH_BEATMAP, { stageId: 'night' });
+      const bridgeSpan = bpNight.elevatedSpans.find((sp) => sp.kind === 'bridge');
+      expect(bridgeSpan).toBeDefined();
+      const asmNight = new HorizonAssembler(bpNight);
+      const barDur = (60 / DEFAULT_SYNTH_BEATMAP.bpm) * 4;
+      const dt = 1 / 60;
+      const targetBarNight = Math.min(bpNight.totalBars - 1, (bridgeSpan?.endBar ?? 16) + 1);
+      const stepsNight = Math.ceil((targetBarNight * barDur) / dt);
+      let pos = 0;
+      let sawShore1 = false;
+      let sawShore3 = false;
+      for (let step = 0; step <= stepsNight; step++) {
+        pos += bpNight.referenceSpeed * dt;
+        asmNight.advance(pos, (step * dt) / barDur, bpNight.referenceSpeed, 200, dt);
+        for (let s = Math.max(asmNight.track.tailAbsSeg, asmNight.track.headAbsSeg - 8); s < asmNight.track.headAbsSeg; s++) {
+          const seg = asmNight.track.segments[s & STREAMING_RING_MASK]!;
+          if (seg.shoreMode === 1) sawShore1 = true;
+          if (seg.shoreMode === 3) sawShore3 = true;
+        }
+      }
+      expect(sawShore1).toBe(true);
+      expect(sawShore3).toBe(true);
+
+      // Rebase preservation check on Akiba Night viaducts & ramps
+      const bpAkiba = compileSongBlueprint(DEFAULT_SYNTH_BEATMAP, { stageId: 'akiba_night' });
+      const viaductSpan = bpAkiba.elevatedSpans.find((sp) => sp.kind === 'viaduct');
+      expect(viaductSpan).toBeDefined();
+      const asmAkiba = new HorizonAssembler(bpAkiba);
+      const targetBarAkiba = Math.min(bpAkiba.totalBars - 1, (viaductSpan?.endBar ?? 16) + 1);
+      const stepsAkiba = Math.ceil((targetBarAkiba * barDur) / dt);
+      let posA = 0;
+      let sawViaductRamp = false;
+      for (let step = 0; step <= stepsAkiba; step++) {
+        posA += bpAkiba.referenceSpeed * dt;
+        asmAkiba.advance(posA, (step * dt) / barDur, bpAkiba.referenceSpeed, 200, dt);
+        for (let s = Math.max(asmAkiba.track.tailAbsSeg, asmAkiba.track.headAbsSeg - 8); s < asmAkiba.track.headAbsSeg; s++) {
+          const seg = asmAkiba.track.segments[s & STREAMING_RING_MASK]!;
+          if (seg.env === 'standard' && (seg.viaductRampFactor ?? 0) > 0) sawViaductRamp = true;
+          if (seg.env === 'viaduct') expect(seg.viaductRampFactor ?? 0).toBe(0);
+          expect(seg.shoreMode === 1 || seg.shoreMode === 3).toBe(false);
+        }
+      }
+      expect(sawViaductRamp).toBe(true);
+
+      // Verify rebaseOrigin preserves topology metadata on active ring slots
+      const sampleAbs = Math.max(asmNight.track.tailAbsSeg, asmNight.track.headAbsSeg - 10);
+      const sampleBefore = asmNight.track.segments[sampleAbs & STREAMING_RING_MASK]!;
+      const savedArchetype = sampleBefore.archetype;
+      const savedShore = sampleBefore.shoreMode;
+      if (Math.floor(pos / bpNight.segmentLength) > 3100) {
+        const shiftZ = asmNight.rebaseOrigin(Math.floor(pos / bpNight.segmentLength));
+        if (shiftZ > 0) {
+          const rebasedSeg = asmNight.track.segments[(sampleAbs - Math.round(shiftZ / bpNight.segmentLength)) & STREAMING_RING_MASK]!;
+          expect(rebasedSeg.archetype).toBe(savedArchetype);
+          expect(rebasedSeg.shoreMode).toBe(savedShore);
+        }
+      }
+
+      // Canonical round-trip check
+      const snapMode = road.canonical.shoreMode[approachIdx]!;
+      const snapQuay = road.canonical.quayOuterOffset[approachIdx]!;
+      expect(snapMode).toBe(3);
+      expect(Number.isFinite(snapQuay)).toBe(true);
+
+      const fromIdx = road.segments.findIndex((s, idx) => idx > 40 && s.env === 'standard' && road.segments[idx + 50]?.env === 'standard');
+      const toIdx = road.segments.findIndex((s, idx) => idx > fromIdx + 80 && s.env === 'standard');
+      if (fromIdx > 0 && toIdx > fromIdx) {
+        stitchHorizonToTargetZ(road, fromIdx * road.segmentLength, toIdx * road.segmentLength, 40);
+        restoreCanonicalTrack(road);
+        expect(road.segments[approachIdx]!.shoreMode).toBe(snapMode);
+        expect(road.segments[approachIdx]!.quayOuterOffset).toBeCloseTo(snapQuay, 4);
       }
     });
   });

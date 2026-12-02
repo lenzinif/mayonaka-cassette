@@ -1853,6 +1853,7 @@ export class Game {
     this.view.skipTraffic = !this.renderTraffic;
     this.view.syncGpuProbe = this.syncGpuProbe;
     this.view.legacyRaster = this.legacyRaster;
+    this.view.sunOffsetNorm = -this.background.sunOffset / 140;
     if (this.renderRoad) {
       this.roadRenderer.render(
         ctx,
