@@ -417,11 +417,11 @@ export class RoadRenderer {
             ? 0
             : Math.max(0, Math.min(0.88, tRaw * fogStrength * fogDensity));
 
-        // Keep distant ground cohesive up to horizonY without dissolving into bright pink/cyan sky mist prematurely.
+        // Cohesive atmospheric horizon mist ramp across all biomes, terrain archetypes, and bay water.
         const tMistTerrain =
           b === 0 || fogStrength <= 0
             ? 0
-            : Math.min(0.56, Math.pow(u, 2.0) * 0.56 * Math.min(1, fogStrength * 1.25));
+            : Math.min(0.68, Math.pow(u, 1.85) * 0.68 * Math.min(1, fogStrength * 1.25));
         const tMistRoad =
           b === 0 || fogStrength <= 0 || u <= 0.55
             ? 0
@@ -576,8 +576,7 @@ export class RoadRenderer {
     const cameraSeg = findSegment(track, view.position);
     const isCameraOnBridge = cameraSeg ? cameraSeg.env === 'bridge' : false;
     const isCameraInTunnel = cameraSeg ? cameraSeg.env === 'tunnel' : false;
-    const isCameraOnWaterShore =
-      isBayPalette && cameraSeg ? cameraSeg.shoreMode === 3 : false;
+    const isCameraOnWaterShore = false;
 
     // Pass 1: front-to-back projection & hill-crest occlusion horizon (maxy).
     let x = 0;
@@ -585,10 +584,10 @@ export class RoadRenderer {
     let maxy = height;
     let crestIsElevated = isCameraOnBridge || (cameraSeg ? cameraSeg.env === 'viaduct' : false);
     let crestHasOpenSides = crestIsElevated || isCameraOnWaterShore;
-    let hasVisibleWater = (isBayPalette && isCameraOnBridge) || isCameraOnWaterShore;
+    let hasVisibleWater = isBayPalette && isCameraOnBridge;
     let hasVisibleViaduct = cameraSeg ? cameraSeg.env === 'viaduct' : false;
     let waterBotY = isBayPalette && isCameraOnBridge ? height : horizonY;
-    let firstWaterN = isCameraOnBridge || isCameraOnWaterShore ? 0 : -1;
+    let firstWaterN = isCameraOnBridge ? 0 : -1;
     let landMinYBeforeWater = height;
     let farHorizonSeg: RoadSegment | null = null;
     this.nearClippedSegN = -1;
@@ -659,8 +658,7 @@ export class RoadRenderer {
               ),
             )
           : height;
-      const segHasWater =
-        isBayPalette && (seg.env === 'bridge' || seg.shoreMode === 3);
+      const segHasWater = isBayPalette && seg.env === 'bridge';
       if (segHasWater) {
         hasVisibleWater = true;
         if (firstWaterN === -1) firstWaterN = n;
@@ -695,7 +693,7 @@ export class RoadRenderer {
         maxy = seg.p2.screenY;
         farHorizonSeg = seg;
         crestIsElevated = seg.env === 'bridge' || seg.env === 'viaduct';
-        crestHasOpenSides = crestIsElevated || (isBayPalette && seg.shoreMode === 3);
+        crestHasOpenSides = crestIsElevated;
       } else if (!farHorizonSeg && seg.p2.cameraZ > cameraDepth) {
         farHorizonSeg = seg;
       }
@@ -888,8 +886,7 @@ export class RoadRenderer {
           continue;
         }
         const effP1Y = n === this.nearClippedSegN ? this.nearClipP1.screenY : p1.screenY;
-        const shore = seg.shoreMode ?? 0;
-        const isW = isBayPalette && (seg.env === 'bridge' || shore === 3);
+        const isW = isBayPalette && seg.env === 'bridge';
         const isV = seg.env === 'viaduct';
         if (!isW && !isV) {
           if (runKind !== 0) {
@@ -912,12 +909,17 @@ export class RoadRenderer {
         if (yBot <= yTop) continue;
 
         const nRatio = renderDepth > 0 ? n / renderDepth : 0;
+        const hProx =
+          !legacy && fogStrength > 0 && isW && !isV && yTop >= horizonY
+            ? 1 - clamp01((yTop - horizonY) / 30)
+            : 0;
+        const effRatio = Math.max(nRatio, hProx);
         const fb =
-          legacy || fogStrength <= 0 || nRatio < 0.25
+          legacy || fogStrength <= 0 || effRatio < 0.25
             ? 0
             : Math.min(
                 RoadRenderer.FOG_BANDS - 1,
-                1 + Math.floor(((nRatio - 0.25) / 0.75) * (RoadRenderer.FOG_BANDS - 1)),
+                1 + Math.floor(((effRatio - 0.25) / 0.75) * (RoadRenderer.FOG_BANDS - 1)),
               );
         const kind =
           isW && !isV
@@ -1021,6 +1023,28 @@ export class RoadRenderer {
       const scaledPpu = (ppu * roadWidth) / 2000;
       const refPpu = scaledPpu * (640 / Math.max(1, width));
 
+      const segArr = isNextSeg ? view.nextTrack!.segments : segments;
+      const segArrLen = segArr.length;
+      const prevSegObj = isStreaming
+        ? track.tailAbsSeg !== undefined && seg.index <= track.tailAbsSeg
+          ? seg
+          : segments[(seg.index - 1) & ringMask]
+        : segArrLen > 0
+          ? segArr[(seg.index - 1 + segArrLen) % segArrLen]
+          : undefined;
+      const farSegObj = isStreaming
+        ? track.headAbsSeg !== undefined && seg.index + 1 >= track.headAbsSeg
+          ? seg
+          : segments[(seg.index + 1) & ringMask]
+        : segArrLen > 0
+          ? segArr[(seg.index + 1) % segArrLen]
+          : undefined;
+      const prevEnv = prevSegObj?.env ?? 'standard';
+      const nextEnv = farSegObj?.env ?? 'standard';
+      const segShore = seg.shoreMode ?? 0;
+      const prevShore = prevSegObj?.shoreMode ?? segShore;
+      const nextShore = farSegObj?.shoreMode ?? segShore;
+
       // Skip segments occluded behind a hill crest (tunnel walls & bridge/viaduct parapets remain visible above crest)
       if (roadVisible || tunnelWallVisible || bridgeParapetVisible) {
         if (coalesceEnv !== seg.env || p2.screenY < coalesceTopY - 0.5) {
@@ -1032,28 +1056,6 @@ export class RoadRenderer {
         const clampedBottomY = Math.min(effP1.screenY, segClipY);
         const combinedDy = clampedBottomY - effectiveTopY;
         const maxCoalesceDy = nRatio >= 0.8 ? 1.25 : 0.75;
-
-        const segArr = isNextSeg ? view.nextTrack!.segments : segments;
-        const segArrLen = segArr.length;
-        const prevSegObj = isStreaming
-          ? track.tailAbsSeg !== undefined && seg.index <= track.tailAbsSeg
-            ? seg
-            : segments[(seg.index - 1) & ringMask]
-          : segArrLen > 0
-            ? segArr[(seg.index - 1 + segArrLen) % segArrLen]
-            : undefined;
-        const farSegObj = isStreaming
-          ? track.headAbsSeg !== undefined && seg.index + 1 >= track.headAbsSeg
-            ? seg
-            : segments[(seg.index + 1) & ringMask]
-          : segArrLen > 0
-            ? segArr[(seg.index + 1) % segArrLen]
-            : undefined;
-        const prevEnv = prevSegObj?.env ?? 'standard';
-        const nextEnv = farSegObj?.env ?? 'standard';
-        const segShore = seg.shoreMode ?? 0;
-        const prevShore = prevSegObj?.shoreMode ?? segShore;
-        const nextShore = farSegObj?.shoreMode ?? segShore;
 
         let shouldDeferSlice = false;
         if (legacy) {
@@ -1386,16 +1388,6 @@ export class RoadRenderer {
               continue;
             }
 
-            if (!legacy) {
-              if (
-                (targetAlpha === 1 && activeAlpha !== 1) ||
-                Math.abs(targetAlpha - activeAlpha) > 0.02
-              ) {
-                ctx.globalAlpha = targetAlpha;
-                activeAlpha = targetAlpha;
-              }
-            }
-
             if (
               !crestClipActive &&
               segClipY < height &&
@@ -1403,6 +1395,10 @@ export class RoadRenderer {
               needsStencilClip &&
               typeof ctx.clip === 'function'
             ) {
+              if (activeAlpha !== 1) {
+                ctx.globalAlpha = 1;
+                activeAlpha = 1;
+              }
               ctx.save();
               ctx.beginPath();
               ctx.moveTo(0, 0);
@@ -1415,11 +1411,53 @@ export class RoadRenderer {
               this.stats.crestClips++;
             }
 
+            if (!legacy) {
+              if (
+                (targetAlpha === 1 && activeAlpha !== 1) ||
+                Math.abs(targetAlpha - activeAlpha) > 0.02
+              ) {
+                ctx.globalAlpha = targetAlpha;
+                activeAlpha = targetAlpha;
+              }
+            }
+
+            let propDrawX = sx;
+            let propDrawY = effP1.screenY;
+            if (resolvedKind === 'lamp' && !legacy) {
+              const segRampFactor = seg.viaductRampFactor ?? 0;
+              const segBridgeApproach =
+                isBayPalette && (seg.shoreMode === 3 || prevEnv === 'bridge' || nextEnv === 'bridge');
+              const lampRampScale =
+                isElevatedSeg
+                  ? 1
+                  : segRampFactor > 0.05
+                    ? segRampFactor
+                    : segBridgeApproach
+                      ? prevEnv === 'bridge'
+                        ? 1
+                        : clamp01(((seg.shoreBlend ?? 0) - 0.45) / 0.55)
+                      : 0;
+              if (lampRampScale > 0.05) {
+                const side = effectiveOffset < 0 ? -1 : 1;
+                const clampedGroove = Math.max(0, Math.min(1.15, view.grooveIntensity ?? 0.5));
+                const lampPulse =
+                  1 + beatPulse * tuning.bpmPulseStrength * 0.28 * (0.75 + clampedGroove * 0.55);
+                const lampR1 = (effP1.screenW / Math.max(6, 2 * LANES)) * lampPulse;
+                const isViaductLamp = seg.env === 'viaduct' || segRampFactor > 0.05;
+                const parThick = isViaductLamp
+                  ? Math.max(0.85, effP1.screenW * 0.095)
+                  : Math.max(0.75, effP1.screenW * 0.085);
+                const parHeight = effP1.screenW * (isViaductLamp ? 0.22 : 0.16) * lampRampScale;
+                propDrawX = effP1.screenX + side * (effP1.screenW + lampR1 + parThick * 0.5);
+                propDrawY = effP1.screenY - parHeight;
+              }
+            }
+
             drawProp(
               ctx,
               resolvedKind,
-              sx,
-              effP1.screenY,
+              propDrawX,
+              propDrawY,
               propPpu,
               effectiveOffset < 0 ? -1 : 1,
               s.variant,
@@ -1434,7 +1472,7 @@ export class RoadRenderer {
           if (crestClipActive) {
             ctx.restore();
           }
-          if (activeAlpha !== 1) {
+          if (activeAlpha !== 1 || crestClipActive) {
             ctx.globalAlpha = 1;
           }
           if (sampleSubsystems && sprites.length > 0) {
@@ -1538,6 +1576,7 @@ export class RoadRenderer {
             }
             if (truckClipActive) {
               ctx.restore();
+              ctx.globalAlpha = 1;
             }
             if (sampleSubsystems) {
               sampleTrafficMs += performance.now() - tTraffic0;
@@ -1574,6 +1613,9 @@ export class RoadRenderer {
     if (!view.skipPylonWires && !view.skipProps && !isCameraInTunnel) {
       this.extrapolateNearestPylonWires(ctx, width, height, horizonY, legacy);
     }
+    // Safety invariant: never leak sub-1 globalAlpha to player car / subsequent frames
+    ctx.globalAlpha = 1;
+
     if (sampleSubsystems) {
       samplePropsMs += performance.now() - tWires0;
       this.stats.slicesMs = this.stats.slicesMs * 0.75 + sampleSlicesMs * 0.25;
@@ -2675,7 +2717,6 @@ export class RoadRenderer {
     rampFar = 0,
   ): void {
     const { p1, p2, stripe } = seg;
-    const grassColor = stripe === 0 ? this.fogGrass0[fogBand]! : this.fogGrass1[fogBand]!;
     const roadColor = stripe === 0 ? this.fogRoad0[fogBand]! : this.fogRoad1[fogBand]!;
     const rumbleColor = stripe === 0 ? this.fogRumble0[fogBand]! : this.fogRumble1[fogBand]!;
     const laneColor = this.fogLane[fogBand]!;
@@ -2693,6 +2734,50 @@ export class RoadRenderer {
     const y2 = isBridge || isViaduct ? topScreenY - 1.25 : topScreenY - 1;
     const w2 = overrideFarW2 !== undefined ? overrideFarW2 : p2.screenW;
 
+    const clampedGroove = Math.max(0, Math.min(1.15, grooveIntensity));
+    const pulseScale = 1 + beatPulse * tuning.bpmPulseStrength * 0.28 * (0.75 + clampedGroove * 0.55);
+
+    // Unclamped near coordinates for vertical structures (parapets, kerbs) so viewport bottom clipping never creates a flat stump
+    let parX1 = origX1;
+    let parY1 = origY1;
+    let parW1 = origW1;
+    const parMaxY = height * 4;
+    if (!isTunnel && segClipY < height && parY1 > segClipY) {
+      const spanY = origY1 - p2.screenY;
+      if (spanY > 0.0001) {
+        const pClipT = clamp01((segClipY - p2.screenY) / spanY);
+        parX1 = x2 + (origX1 - x2) * pClipT;
+        parW1 = w2 + (origW1 - w2) * pClipT;
+      }
+      parY1 = segClipY;
+    } else if (!isTunnel && parY1 > parMaxY) {
+      const spanY = origY1 - p2.screenY;
+      if (spanY > 0.0001) {
+        const pClipT = clamp01((parMaxY - p2.screenY) / spanY);
+        parX1 = x2 + (origX1 - x2) * pClipT;
+        parW1 = w2 + (origW1 - w2) * pClipT;
+      }
+      parY1 = parMaxY;
+    }
+    const parR1 = (parW1 / Math.max(6, 2 * LANES)) * pulseScale;
+
+    // Unified near-horizon mist factor so flat open terrain & short-view hills fade consistently toward horizonMist
+    const groundHProx =
+      !legacy && this.cachedFogStrength > 0 && y2 >= horizonY && y2 < horizonY + 30
+        ? 1 - clamp01((y2 - horizonY) / 30)
+        : 0;
+    const groundBand =
+      groundHProx >= 0.25
+        ? Math.max(
+            fogBand,
+            Math.min(
+              RoadRenderer.FOG_BANDS - 1,
+              1 + Math.floor(((groundHProx - 0.25) / 0.75) * (RoadRenderer.FOG_BANDS - 1)),
+            ),
+          )
+        : fogBand;
+    const grassColor = stripe === 0 ? this.fogGrass0[groundBand]! : this.fogGrass1[groundBand]!;
+
     // Clip near edge to segClipY along the projected edge (works uniformly for near-clipped p1 & standard p1)
     let clipT = 1;
     if (!isTunnel && y1 > segClipY) {
@@ -2705,8 +2790,6 @@ export class RoadRenderer {
       y1 = segClipY;
     }
 
-    const clampedGroove = Math.max(0, Math.min(1.15, grooveIntensity));
-    const pulseScale = 1 + beatPulse * tuning.bpmPulseStrength * 0.28 * (0.75 + clampedGroove * 0.55);
     const r1 = (w1 / Math.max(6, 2 * LANES)) * pulseScale;
     const r2 = (w2 / Math.max(6, 2 * LANES)) * pulseScale;
 
@@ -2761,230 +2844,86 @@ export class RoadRenderer {
         ? w1 < 20 && rawDy < 2.2
         : isCoalesced || (rawDy <= 1.6 && Math.abs(w1 - w2) <= 4.5 && Math.abs(x1 - x2) <= 5.5));
 
-    // Crest-grazing bridge/viaduct segments (back-facing asphalt over hill crest): render top parapets cleanly above segClipY
+    // Crest-grazing or below-viewport bridge/viaduct segments: render top parapets cleanly without clamping bottom edges to height
     if ((isBridge || isViaduct) && !drawRoadFloor) {
-      const baseY1 = Math.min(y1, segClipY);
-      const baseY2 = Math.min(y2, segClipY);
+      const baseY1 = segClipY < height ? Math.min(parY1, segClipY) : parY1;
+      const baseY2 = segClipY < height ? Math.min(y2, segClipY) : y2;
       if (isBridge) {
-        this.renderBridgeParapets(ctx, seg, fogBand, segClipY, x1, baseY1, w1, r1, x2, baseY2, w2, r2, 1, 1);
+        this.renderBridgeParapets(ctx, seg, fogBand, segClipY, parX1, baseY1, parW1, parR1, x2, baseY2, w2, r2, 1, 1);
       } else {
-        this.renderViaductParapets(ctx, seg, palette, fogBand, segClipY, x1, baseY1, w1, r1, x2, baseY2, w2, r2, 1, 1);
+        this.renderViaductParapets(ctx, seg, palette, fogBand, segClipY, parX1, baseY1, parW1, parR1, x2, baseY2, w2, r2, 1, 1);
       }
       return;
     }
 
-    // Environment-coherent pseudo-3D terrain, harbor bridge approach aprons (shoreMode = 3), piers & viaducts.
+    // Environment-coherent pseudo-3D terrain, straight waterfront canal banks, piers & viaducts.
     const shoreMode = seg.shoreMode ?? 0;
     const arch = seg.archetype;
-    const isBayWaterScene = isBayPalette && (isBridge || shoreMode === 3);
     const terrainSliceH = sliceH;
     const blend1 = seg.shoreBlend ?? 0;
     const blend2 = farShoreBlend;
 
-    if (isBayWaterScene && !isViaduct) {
-      // Bay water surface & shimmer already painted by Pass 2A behind vertical piers/seawalls.
-      if (!isBridge && shoreMode === 3 && terrainSliceH > 0) {
-        // Screen-space apron interpolation: [0, width] at shoreBlend=0 -> exact bridge parapet width at shoreBlend=1.
-        // Guarantees zero vertical cliffs, voids, or curve disconnects on any distance or bend.
-        const parThick1 = Math.max(0.75, w1 * 0.085);
-        const parThick2 = Math.max(0.5, w2 * 0.085);
-        const targetL1 = x1 - w1 - r1 - parThick1;
-        const targetR1 = x1 + w1 + r1 + parThick1;
-        const targetL2 = x2 - w2 - r2 - parThick2;
-        const targetR2 = x2 + w2 + r2 + parThick2;
-        const quayL1 = targetL1 * blend1;
-        const quayR1 = width + (targetR1 - width) * blend1;
-        const quayL2 = targetL2 * blend2;
-        const quayR2 = width + (targetR2 - width) * blend2;
-
-        const apronCol =
-          arch === 'urbano'
-            ? isCoalesced
-              ? this.fogUrbanMid[fogBand]!
-              : stripe === 0
-                ? this.fogUrban0[fogBand]!
-                : this.fogUrban1[fogBand]!
-            : arch === 'semiurbano_industriale'
-              ? isCoalesced
-                ? this.fogIndustrialMid[fogBand]!
-                : stripe === 0
-                  ? this.fogIndustrial0[fogBand]!
-                  : this.fogIndustrial1[fogBand]!
-              : isCoalesced
-                ? this.fogGrassMid[fogBand]!
-                : grassColor;
-
-        if (quayL1 <= 0 && quayL2 <= 0 && quayR1 >= width && quayR2 >= width) {
-          ctx.fillStyle = apronCol;
-          ctx.fillRect(0, y2, width, terrainSliceH);
-        } else {
-          const qMinX = Math.min(quayL1, quayL2);
-          const qMaxX = Math.max(quayR1, quayR2);
-          if (qMaxX >= -2 && qMinX <= width + 2) {
-            if (useFastSliceRect) {
-              const ql = Math.max(0, Math.round((quayL1 + quayL2) * 0.5));
-              const qr = Math.min(width, Math.round((quayR1 + quayR2) * 0.5));
-              if (qr > ql) {
-                ctx.fillStyle = apronCol;
-                ctx.fillRect(ql, y2, qr - ql, terrainSliceH);
-              }
-            } else {
-              ctx.fillStyle = apronCol;
-              polygon(ctx, quayL1, y1, quayR1, y1, quayR2, y2, quayL2, y2);
-            }
-
-            // 3D vertical concrete seawall dropping from quay rim to water plane + coping lip
-            const waterBaseY1 = Math.min(
-              groundOccluderY,
-              Math.max(y1 + Math.max(2, w1 * 0.2), basePlaneY),
-            );
-            const waterBaseY2 = Math.min(
-              groundOccluderY,
-              Math.max(y2 + Math.max(1.5, w2 * 0.2), basePlaneY),
-            );
-            const leftWallVisible =
-              (blend1 > 0.05 || blend2 > 0.05) &&
-              ((quayL1 >= -4 && quayL1 <= width + 4) || (quayL2 >= -4 && quayL2 <= width + 4));
-            const rightWallVisible =
-              (blend1 > 0.05 || blend2 > 0.05) &&
-              ((quayR1 >= -4 && quayR1 <= width + 4) || (quayR2 >= -4 && quayR2 <= width + 4));
-
-            if ((leftWallVisible || rightWallVisible) && waterBaseY1 > y1 + 0.5) {
-              if (useFastSliceRect || w1 < 32) {
-                const wallW = Math.max(2, Math.round((w1 + w2) * 0.5 * 0.22));
-                const wallH = Math.max(1, Math.round(waterBaseY1 - y2));
-                const copingH = Math.max(1, Math.round(terrainSliceH));
-                ctx.fillStyle = this.fogSeawall0[fogBand]!;
-                if (leftWallVisible) {
-                  ctx.fillRect(Math.round((quayL1 + quayL2) * 0.5 - wallW * 0.5), y2, wallW, wallH);
-                }
-                if (rightWallVisible) {
-                  ctx.fillRect(Math.round((quayR1 + quayR2) * 0.5 - wallW * 0.5), y2, wallW, wallH);
-                }
-                ctx.fillStyle = this.fogSeawall1[fogBand]!;
-                if (leftWallVisible) {
-                  ctx.fillRect(Math.round((quayL1 + quayL2) * 0.5 - wallW * 0.5), y2, wallW, copingH);
-                }
-                if (rightWallVisible) {
-                  ctx.fillRect(Math.round((quayR1 + quayR2) * 0.5 - wallW * 0.5), y2, wallW, copingH);
-                }
-              } else {
-                const wallInset1 = Math.max(2, w1 * 0.14);
-                const wallInset2 = Math.max(1.5, w2 * 0.14);
-                ctx.fillStyle = this.fogSeawall0[fogBand]!;
-                ctx.beginPath();
-                if (leftWallVisible) {
-                  const lwOut1 = Math.min(quayL1, quayL2 - 1);
-                  ctx.moveTo(quayL1, y1);
-                  ctx.lineTo(quayL2, y2);
-                  ctx.lineTo(quayL2, waterBaseY2);
-                  ctx.lineTo(lwOut1, waterBaseY1);
-                  ctx.closePath();
-                }
-                if (rightWallVisible) {
-                  const rwOut1 = Math.max(quayR1, quayR2 + 1);
-                  ctx.moveTo(quayR1, y1);
-                  ctx.lineTo(quayR2, y2);
-                  ctx.lineTo(quayR2, waterBaseY2);
-                  ctx.lineTo(rwOut1, waterBaseY1);
-                  ctx.closePath();
-                }
-                ctx.fill();
-
-                ctx.fillStyle = this.fogSeawall1[fogBand]!;
-                ctx.beginPath();
-                if (leftWallVisible) {
-                  ctx.moveTo(quayL1, y1);
-                  ctx.lineTo(quayL1 + wallInset1, y1);
-                  ctx.lineTo(quayL2 + wallInset2, y2);
-                  ctx.lineTo(quayL2, y2);
-                  ctx.closePath();
-                }
-                if (rightWallVisible) {
-                  ctx.moveTo(quayR1 - wallInset1, y1);
-                  ctx.lineTo(quayR1, y1);
-                  ctx.lineTo(quayR2, y2);
-                  ctx.lineTo(quayR2 - wallInset2, y2);
-                  ctx.closePath();
-                }
-                ctx.fill();
-
-                if (stripe === 0 && w1 >= 14) {
-                  const tickH = Math.max(1, Math.round(terrainSliceH * 0.6));
-                  const tickW = Math.max(2, Math.round(wallInset1 * 0.85));
-                  ctx.fillStyle =
-                    seg.index % 6 < 3
-                      ? this.fogBridgeLightAmber[fogBand]!
-                      : this.fogBridgeRail[fogBand]!;
-                  if (leftWallVisible) {
-                    ctx.fillRect(Math.round((quayL1 + quayL2) * 0.5), Math.round(y2), tickW, tickH);
-                  }
-                  if (rightWallVisible) {
-                    ctx.fillRect(Math.round((quayR1 + quayR2) * 0.5 - tickW), Math.round(y2), tickW, tickH);
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    } else if (arch === 'urbano') {
-      if (!isViaduct && terrainSliceH > 0) {
+    if (!isBridge && !isViaduct && terrainSliceH > 0) {
+      if (arch === 'urbano') {
         const groundCol = isCoalesced
-          ? this.fogUrbanMid[fogBand]!
+          ? this.fogUrbanMid[groundBand]!
           : stripe === 0
-            ? this.fogUrban0[fogBand]!
-            : this.fogUrban1[fogBand]!;
+            ? this.fogUrban0[groundBand]!
+            : this.fogUrban1[groundBand]!;
         ctx.fillStyle = groundCol;
         ctx.fillRect(0, y2, width, terrainSliceH);
 
-        // Continuous concrete sidewalks & curbs all the way to the horizon (no w1=18 cutoff)
+        // Continuous concrete sidewalks & curbs all the way to the horizon (zero w1=64 discontinuity)
         if (w1 >= 1.5) {
-          const swIn1 = w1 + r1;
-          const swIn2 = w2 + r2;
-          const swOut1 = w1 * 1.56;
-          const swOut2 = w2 * 1.56;
-          if (w1 < 64 || useFastSliceRect) {
+          if (useFastSliceRect) {
+            const swIn1 = w1 + r1;
+            const swIn2 = w2 + r2;
+            const swOut1 = w1 * 1.56;
+            const swOut2 = w2 * 1.56;
             const mx = (x1 + x2) * 0.5;
             const mIn = (swIn1 + swIn2) * 0.5;
             const mOut = (swOut1 + swOut2) * 0.5;
             const swW = Math.max(1, Math.round(mOut - mIn));
-            ctx.fillStyle = this.fogCoastalVerge0[fogBand]!;
+            ctx.fillStyle = this.fogCoastalVerge0[groundBand]!;
             ctx.fillRect(Math.round(mx - mOut), y2, swW, terrainSliceH);
             ctx.fillRect(Math.round(mx + mIn), y2, swW, terrainSliceH);
             if (w1 >= 3 && (isCoalesced || stripe === 0)) {
               const cw = Math.max(1, Math.round(w1 * 0.045));
-              ctx.fillStyle = this.fogSeawall1[fogBand]!;
+              ctx.fillStyle = this.fogSeawall1[groundBand]!;
               ctx.fillRect(Math.round(mx - mIn - cw), y2, cw, terrainSliceH);
               ctx.fillRect(Math.round(mx + mIn), y2, cw, terrainSliceH);
             }
           } else {
-            const curbW1 = Math.max(1.5, w1 * 0.045);
+            const pSwIn1 = parW1 + parR1;
+            const swIn2 = w2 + r2;
+            const pSwOut1 = parW1 * 1.56;
+            const swOut2 = w2 * 1.56;
+            const curbW1 = Math.max(1.5, parW1 * 0.045);
             const curbW2 = Math.max(1, w2 * 0.045);
-            ctx.fillStyle = this.fogCoastalVerge0[fogBand]!;
+            ctx.fillStyle = this.fogCoastalVerge0[groundBand]!;
             ctx.beginPath();
-            ctx.moveTo(x1 - swOut1, y1);
-            ctx.lineTo(x1 - swIn1, y1);
+            ctx.moveTo(parX1 - pSwOut1, parY1);
+            ctx.lineTo(parX1 - pSwIn1, parY1);
             ctx.lineTo(x2 - swIn2, y2);
             ctx.lineTo(x2 - swOut2, y2);
             ctx.closePath();
-            ctx.moveTo(x1 + swIn1, y1);
-            ctx.lineTo(x1 + swOut1, y1);
+            ctx.moveTo(parX1 + pSwIn1, parY1);
+            ctx.lineTo(parX1 + pSwOut1, parY1);
             ctx.lineTo(x2 + swOut2, y2);
             ctx.lineTo(x2 + swIn2, y2);
             ctx.closePath();
             ctx.fill();
 
             if (stripe === 0) {
-              ctx.fillStyle = this.fogSeawall1[fogBand]!;
+              ctx.fillStyle = this.fogSeawall1[groundBand]!;
               ctx.beginPath();
-              ctx.moveTo(x1 - swIn1 - curbW1, y1);
-              ctx.lineTo(x1 - swIn1, y1);
+              ctx.moveTo(parX1 - pSwIn1 - curbW1, parY1);
+              ctx.lineTo(parX1 - pSwIn1, parY1);
               ctx.lineTo(x2 - swIn2, y2);
               ctx.lineTo(x2 - swIn2 - curbW2, y2);
               ctx.closePath();
-              ctx.moveTo(x1 + swIn1, y1);
-              ctx.lineTo(x1 + swIn1 + curbW1, y1);
+              ctx.moveTo(parX1 + pSwIn1, parY1);
+              ctx.lineTo(parX1 + pSwIn1 + curbW1, parY1);
               ctx.lineTo(x2 + swIn2 + curbW2, y2);
               ctx.lineTo(x2 + swIn2, y2);
               ctx.closePath();
@@ -2992,66 +2931,91 @@ export class RoadRenderer {
             }
           }
         }
-      }
-    } else if (arch === 'semiurbano_industriale') {
-      if (!isViaduct && terrainSliceH > 0) {
+      } else if (arch === 'semiurbano_industriale') {
         const groundCol = isCoalesced
-          ? this.fogIndustrialMid[fogBand]!
+          ? this.fogIndustrialMid[groundBand]!
           : stripe === 0
-            ? this.fogIndustrial0[fogBand]!
-            : this.fogIndustrial1[fogBand]!;
+            ? this.fogIndustrial0[groundBand]!
+            : this.fogIndustrial1[groundBand]!;
         ctx.fillStyle = groundCol;
         ctx.fillRect(0, y2, width, terrainSliceH);
 
-        // Continuous industrial dockside kerb all the way to the horizon (no w1=18 cutoff)
+        // Continuous industrial dockside kerb all the way to the horizon (zero w1=64 step or viewport stub)
         if (w1 >= 1.5) {
-          const jbIn1 = w1 + r1 * 1.06;
-          const jbIn2 = w2 + r2 * 1.06;
-          const jbOut1 = jbIn1 + Math.max(1, w1 * 0.08);
-          const jbOut2 = jbIn2 + Math.max(0.75, w2 * 0.08);
-          const jbH1 = Math.max(0.75, w1 * 0.06);
-          const jbH2 = Math.max(0.5, w2 * 0.06);
           ctx.fillStyle = isCoalesced
-            ? this.fogSeawall0[fogBand]!
+            ? this.fogSeawall0[groundBand]!
             : stripe === 0
-              ? this.fogSeawall1[fogBand]!
-              : this.fogSeawall0[fogBand]!;
-          if (w1 < 64 || useFastSliceRect) {
+              ? this.fogSeawall1[groundBand]!
+              : this.fogSeawall0[groundBand]!;
+          if (useFastSliceRect) {
+            const jbIn1 = w1 + r1 * 1.06;
+            const jbIn2 = w2 + r2 * 1.06;
+            const jbOut1 = jbIn1 + Math.max(1, w1 * 0.08);
+            const jbOut2 = jbIn2 + Math.max(0.75, w2 * 0.08);
             const mx = (x1 + x2) * 0.5;
             const mIn = (jbIn1 + jbIn2) * 0.5;
             const mOut = (jbOut1 + jbOut2) * 0.5;
             const bw = Math.max(1, Math.round(mOut - mIn));
-            const bh = Math.max(1, Math.round(terrainSliceH + jbH1));
-            ctx.fillRect(Math.round(mx - mOut), Math.round(y2 - jbH2), bw, bh);
-            ctx.fillRect(Math.round(mx + mIn), Math.round(y2 - jbH2), bw, bh);
+            ctx.fillRect(Math.round(mx - mOut), y2, bw, terrainSliceH);
+            ctx.fillRect(Math.round(mx + mIn), y2, bw, terrainSliceH);
           } else {
+            const pJbIn1 = parW1 + parR1 * 1.06;
+            const jbIn2 = w2 + r2 * 1.06;
+            const pJbOut1 = pJbIn1 + Math.max(1, parW1 * 0.08);
+            const jbOut2 = jbIn2 + Math.max(0.75, w2 * 0.08);
+            const jbH1 = Math.max(0.75, parW1 * 0.06);
+            const jbH2 = Math.max(0.5, w2 * 0.06);
             ctx.beginPath();
-            ctx.moveTo(x1 - jbOut1, y1);
-            ctx.lineTo(x1 - jbIn1, y1 - jbH1);
+            ctx.moveTo(parX1 - pJbOut1, parY1);
+            ctx.lineTo(parX1 - pJbIn1, parY1 - jbH1);
             ctx.lineTo(x2 - jbIn2, y2 - jbH2);
             ctx.lineTo(x2 - jbOut2, y2);
             ctx.closePath();
-            ctx.moveTo(x1 + jbOut1, y1);
-            ctx.lineTo(x1 + jbIn1, y1 - jbH1);
+            ctx.moveTo(parX1 + pJbOut1, parY1);
+            ctx.lineTo(parX1 + pJbIn1, parY1 - jbH1);
             ctx.lineTo(x2 + jbIn2, y2 - jbH2);
             ctx.lineTo(x2 + jbOut2, y2);
             ctx.closePath();
             ctx.fill();
           }
         }
+      } else {
+        ctx.fillStyle = isCoalesced ? this.fogGrassMid[groundBand]! : grassColor;
+        ctx.fillRect(0, y2, width, terrainSliceH);
       }
-    } else if (!isViaduct && terrainSliceH > 0) {
-      ctx.fillStyle = isCoalesced ? this.fogGrassMid[fogBand]! : grassColor;
-      ctx.fillRect(0, y2, width, terrainSliceH);
+
+      // Straight horizontal waterfront seawall embankment strictly at land <-> bay bridge canal edges
+      if (isBayPalette && !isCoalesced) {
+        if (nextEnv === 'bridge') {
+          const edgeH = Math.max(1.5, Math.min(4, w2 * 0.045));
+          ctx.fillStyle = this.fogSeawall0[groundBand]!;
+          ctx.fillRect(0, y2 + edgeH, width, Math.max(1, edgeH * 0.6));
+          ctx.fillStyle = this.fogSeawall1[groundBand]!;
+          ctx.fillRect(0, y2, width, edgeH);
+        } else if (prevEnv === 'bridge') {
+          const wallBotY = Math.min(
+            groundOccluderY,
+            Math.max(y1 + Math.max(3, w1 * 0.28), basePlaneY),
+          );
+          if (wallBotY > y1) {
+            ctx.fillStyle = this.fogSeawall0[groundBand]!;
+            ctx.fillRect(0, Math.round(y1), width, Math.max(1, Math.round(wallBotY - y1)));
+          }
+          const edgeH = Math.max(1.5, Math.min(4, w1 * 0.045));
+          ctx.fillStyle = this.fogSeawall1[groundBand]!;
+          ctx.fillRect(0, Math.round(y1), width, Math.max(1, Math.round(edgeH)));
+        }
+      }
     }
 
     const isForkSeg =
       forkZoneStartZ !== undefined && p2.worldZ > forkZoneStartZ && trackLength > forkZoneStartZ;
 
     // Horizontal frustum cull for curved road slices completely outside [0, width]
-    const cullMult = isForkSeg ? FORK_PEAK_OUTER_LIMIT : 1;
-    const minRoadX = Math.min(x1 - w1 * cullMult - r1, x2 - w2 * cullMult - r2);
-    const maxRoadX = Math.max(x1 + w1 * cullMult + r1, x2 + w2 * cullMult + r2);
+    const cullMult = isForkSeg ? FORK_PEAK_OUTER_LIMIT : isBridge || isViaduct ? 1.5 : 1;
+    const nearCullW = isBridge || isViaduct ? Math.max(w1, parW1) : w1;
+    const minRoadX = Math.min(x1 - nearCullW * cullMult - r1, parX1 - nearCullW * cullMult - parR1, x2 - w2 * cullMult - r2);
+    const maxRoadX = Math.max(x1 + nearCullW * cullMult + r1, parX1 + nearCullW * cullMult + parR1, x2 + w2 * cullMult + r2);
     if (maxRoadX < -2 || minRoadX > width + 2) return;
 
     // OutRun attached dual-carriageway fork geometry in the final outro segments when forkZoneStartZ is active
@@ -3281,11 +3245,11 @@ export class RoadRenderer {
       }
     }
 
-    // 3D perspective parapets (bridges, viaducts, and smooth rising approach/exit parapet ramps)
+    // 3D perspective parapets (bridges, viaducts, and smooth rising approach/exit parapet ramps) using unclamped near coords
     if (isBridge && (legacy ? w1 >= 18 : w1 >= 1.2)) {
-      this.renderBridgeParapets(ctx, seg, fogBand, segClipY, x1, y1, w1, r1, x2, y2, w2, r2, 1, 1);
+      this.renderBridgeParapets(ctx, seg, fogBand, segClipY, parX1, parY1, parW1, parR1, x2, y2, w2, r2, 1, 1);
     } else if (isViaduct && (legacy ? w1 >= 18 : w1 >= 1.2)) {
-      this.renderViaductParapets(ctx, seg, palette, fogBand, segClipY, x1, y1, w1, r1, x2, y2, w2, r2, 1, 1);
+      this.renderViaductParapets(ctx, seg, palette, fogBand, segClipY, parX1, parY1, parW1, parR1, x2, y2, w2, r2, 1, 1);
     } else if (!legacy && w1 >= 2.5) {
       if (rampNear > 0.02 || rampFar > 0.02) {
         this.renderViaductParapets(
@@ -3294,10 +3258,10 @@ export class RoadRenderer {
           palette,
           fogBand,
           segClipY,
-          x1,
-          y1,
-          w1,
-          r1,
+          parX1,
+          parY1,
+          parW1,
+          parR1,
           x2,
           y2,
           w2,
@@ -3314,10 +3278,10 @@ export class RoadRenderer {
             seg,
             fogBand,
             segClipY,
-            x1,
-            y1,
-            w1,
-            r1,
+            parX1,
+            parY1,
+            parW1,
+            parR1,
             x2,
             y2,
             w2,
@@ -3637,38 +3601,42 @@ export class RoadRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // 2. Inner road-facing 3D parapet wall in true unrounded perspective
-    ctx.fillStyle = stripe === 0 ? this.fogBridgeWall0[fogBand]! : this.fogBridgeWall1[fogBand]!;
-    ctx.beginPath();
-    ctx.moveTo(inL1, baseY1);
-    ctx.lineTo(inL1, topL1Y);
-    ctx.lineTo(inL2, topL2Y);
-    ctx.lineTo(inL2, y2);
-    ctx.closePath();
-    ctx.moveTo(inR1, baseY1);
-    ctx.lineTo(inR1, topL1Y);
-    ctx.lineTo(inR2, topL2Y);
-    ctx.lineTo(inR2, y2);
-    ctx.closePath();
-    ctx.fill();
+    // 2. Inner road-facing 3D parapet wall in true unrounded perspective (skip when stripe===1 matches Pass 1, or far LOD)
+    if (stripe === 0 && w1 >= 14) {
+      ctx.fillStyle = this.fogBridgeWall0[fogBand]!;
+      ctx.beginPath();
+      ctx.moveTo(inL1, baseY1);
+      ctx.lineTo(inL1, topL1Y);
+      ctx.lineTo(inL2, topL2Y);
+      ctx.lineTo(inL2, y2);
+      ctx.closePath();
+      ctx.moveTo(inR1, baseY1);
+      ctx.lineTo(inR1, topL1Y);
+      ctx.lineTo(inR2, topL2Y);
+      ctx.lineTo(inR2, y2);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-    // 3. Continuous sloped 3D perspective top chrome coping rail on EVERY segment (no flat 2D bars)
-    ctx.fillStyle = this.fogBridgeRail[fogBand]!;
-    ctx.beginPath();
-    ctx.moveTo(outL1, topL1Y);
-    ctx.lineTo(inL1, topL1Y);
-    ctx.lineTo(inL2, topL2Y);
-    ctx.lineTo(outL2, topL2Y);
-    ctx.closePath();
-    ctx.moveTo(inR1, topL1Y);
-    ctx.lineTo(outR1, topL1Y);
-    ctx.lineTo(outR2, topL2Y);
-    ctx.lineTo(inR2, topL2Y);
-    ctx.closePath();
-    ctx.fill();
+    // 3. Continuous sloped 3D perspective top chrome coping rail
+    const midParH = (parH1 + parH2) * 0.5;
+    if (midParH >= 1.1) {
+      ctx.fillStyle = this.fogBridgeRail[fogBand]!;
+      ctx.beginPath();
+      ctx.moveTo(outL1, topL1Y);
+      ctx.lineTo(inL1, topL1Y);
+      ctx.lineTo(inL2, topL2Y);
+      ctx.lineTo(outL2, topL2Y);
+      ctx.closePath();
+      ctx.moveTo(inR1, topL1Y);
+      ctx.lineTo(outR1, topL1Y);
+      ctx.lineTo(outR2, topL2Y);
+      ctx.lineTo(inR2, topL2Y);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // Flush reflector studs anchored strictly along the inner wall perspective face
-    const midParH = (parH1 + parH2) * 0.5;
     if (stripe === 0 && (w1 + w2) * 0.5 >= 4 && midParH >= 2.2) {
       const reflSize = Math.max(1, Math.min(3, Math.round(midParH * 0.28)));
       const baseAnchorY = (y1 + y2) * 0.5;
@@ -3740,37 +3708,41 @@ export class RoadRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // 2. Inner Shuto-style concrete sound-barrier face in true perspective
-    ctx.fillStyle = stripe === 0 ? this.fogViaductWall0[fogBand]! : this.fogViaductWall1[fogBand]!;
-    ctx.beginPath();
-    ctx.moveTo(inL1, baseY1);
-    ctx.lineTo(inL1, topL1Y);
-    ctx.lineTo(inL2, topL2Y);
-    ctx.lineTo(inL2, y2);
-    ctx.closePath();
-    ctx.moveTo(inR1, baseY1);
-    ctx.lineTo(inR1, topL1Y);
-    ctx.lineTo(inR2, topL2Y);
-    ctx.lineTo(inR2, y2);
-    ctx.closePath();
-    ctx.fill();
+    // 2. Inner Shuto-style concrete sound-barrier face in true perspective (skip when stripe===1 matches Pass 1, or far LOD)
+    if (stripe === 0 && w1 >= 14) {
+      ctx.fillStyle = this.fogViaductWall0[fogBand]!;
+      ctx.beginPath();
+      ctx.moveTo(inL1, baseY1);
+      ctx.lineTo(inL1, topL1Y);
+      ctx.lineTo(inL2, topL2Y);
+      ctx.lineTo(inL2, y2);
+      ctx.closePath();
+      ctx.moveTo(inR1, baseY1);
+      ctx.lineTo(inR1, topL1Y);
+      ctx.lineTo(inR2, topL2Y);
+      ctx.lineTo(inR2, y2);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-    // 3. Continuous sloped 3D top rail on EVERY segment
-    ctx.fillStyle = fogBand === 0 ? palette.mountainRim : this.fogLane[fogBand]!;
-    ctx.beginPath();
-    ctx.moveTo(outL1, topL1Y);
-    ctx.lineTo(inL1, topL1Y);
-    ctx.lineTo(inL2, topL2Y);
-    ctx.lineTo(outL2, topL2Y);
-    ctx.closePath();
-    ctx.moveTo(inR1, topL1Y);
-    ctx.lineTo(outR1, topL1Y);
-    ctx.lineTo(outR2, topL2Y);
-    ctx.lineTo(inR2, topL2Y);
-    ctx.closePath();
-    ctx.fill();
-
+    // 3. Continuous sloped 3D top rail
     const midParH = (parH1 + parH2) * 0.5;
+    if (midParH >= 1.1) {
+      ctx.fillStyle = fogBand === 0 ? palette.mountainRim : this.fogLane[fogBand]!;
+      ctx.beginPath();
+      ctx.moveTo(outL1, topL1Y);
+      ctx.lineTo(inL1, topL1Y);
+      ctx.lineTo(inL2, topL2Y);
+      ctx.lineTo(outL2, topL2Y);
+      ctx.closePath();
+      ctx.moveTo(inR1, topL1Y);
+      ctx.lineTo(outR1, topL1Y);
+      ctx.lineTo(outR2, topL2Y);
+      ctx.lineTo(inR2, topL2Y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     if (stripe === 0 && (w1 + w2) * 0.5 >= 4 && midParH >= 2.2) {
       const reflSize = Math.max(1, Math.min(3, Math.round(midParH * 0.24)));
       const baseAnchorY = (y1 + y2) * 0.5;

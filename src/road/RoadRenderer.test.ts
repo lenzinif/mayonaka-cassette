@@ -2224,7 +2224,7 @@ describe('RoadRenderer — Rendering Environments', () => {
   });
 
   describe('Step 3 — Coherent 3D Terrain, Banchina Quay, Bridge Piers & Viaduct T-Piers', () => {
-    it('renders tapering bridge approach quay (shoreMode === 3) with both seawall and bay water without isCameraOnBridge', () => {
+    it('renders straight full-width waterfront canal bank and coping (0..width) at bridge boundary with bay water strictly on bridge', () => {
       tuning.roadFogStrength = 0;
       const renderer = new RoadRenderer();
       const segLen = 200;
@@ -2242,18 +2242,41 @@ describe('RoadRenderer — Rendering Environments', () => {
           fog: 1,
           env: i >= 20 ? 'bridge' : 'standard',
           archetype: i >= 20 ? undefined : 'costiero',
-          shoreMode: isApproach ? 3 : i < 6 ? 1 : 0,
+          shoreMode: isApproach ? 3 : 0,
+          shoreBlend: isApproach ? t : 0,
           quayOuterOffset: isApproach ? 6.2 - (6.2 - 1.35) * t : 6.2,
           basePlaneWorldY: -1400,
         });
       }
       const track: Track = { segments, segmentLength: segLen, length: 60 * segLen };
-      const mock = createMockCanvas();
-      renderer.render(mock.ctx, track, { ...defaultView, position: 0, drawDistance: 40 }, PALETTE_NIGHT_FUNK);
+      const fullWidthBankCoping = { hit: false };
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: noop,
+        stroke: noop,
+        fillRect: (x: number, _y: number, w: number) => {
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.seawall![1] && x <= 0 && w >= 640) {
+            fullWidthBankCoping.hit = true;
+          }
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
 
-      expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.water![0]);
-      expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.seawall![0]);
-      expect(mock.fills).toContain(PALETTE_NIGHT_FUNK.seawall![1]);
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 40 }, PALETTE_NIGHT_FUNK);
+      expect(fullWidthBankCoping.hit).toBe(true);
     });
 
     it('renders costiero standard chunks with full-width grass terrain and zero bay water even if legacy shoreMode=1 is set', () => {
@@ -2597,14 +2620,13 @@ describe('RoadRenderer — Rendering Environments', () => {
       expect(maxVertexY).toBeGreaterThanOrEqual(defaultView.height - 1);
     });
 
-    it('interpolates shoreMode=3 apron in screen space from full width (0..width) to bridge parapet edge', () => {
+    it('keeps shoreMode=3 approach ground full-width (0..width) across curves without horseshoe cutouts', () => {
       tuning.roadFogStrength = 0;
       const renderer = new RoadRenderer();
       const segLen = 200;
       const segments: RoadSegment[] = [];
       for (let i = 0; i < 40; i++) {
-        const isQuayStart = i < 4;
-        const isQuayEnd = i >= 4 && i < 16;
+        const isQuay = i < 16;
         segments.push({
           index: i,
           p1: createPoint(0, i * segLen),
@@ -2615,13 +2637,15 @@ describe('RoadRenderer — Rendering Environments', () => {
           fog: 1,
           env: i >= 16 ? 'bridge' : 'standard',
           archetype: 'costiero',
-          shoreMode: isQuayStart || isQuayEnd ? 3 : 0,
-          quayOuterOffset: isQuayStart ? 6.2 : isQuayEnd ? 1.35 : undefined,
+          shoreMode: isQuay ? 3 : 0,
+          shoreBlend: isQuay ? i / 15 : 0,
+          quayOuterOffset: isQuay ? 6.2 - (6.2 - 1.35) * (i / 15) : undefined,
           basePlaneWorldY: -1200,
         });
       }
       const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
-      const fullWidthApronAtStart = { hit: false };
+      const fullWidthGround = { count: 0 };
+      let approachWaterCount = 0;
       const noop = () => {};
       const spyCtx = {
         canvas: { width: 640, height: 360 },
@@ -2639,20 +2663,25 @@ describe('RoadRenderer — Rendering Environments', () => {
         arc: noop,
         fill: noop,
         stroke: noop,
-        fillRect: (x: number, _y: number, w: number) => {
+        fillRect: (x: number, y: number, w: number) => {
           if (
             (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.grass[0] || spyCtx.fillStyle === PALETTE_NIGHT_FUNK.grass[1]) &&
             x <= 0 &&
-            w >= 640
+            w >= 640 &&
+            y > 220
           ) {
-            fullWidthApronAtStart.hit = true;
+            fullWidthGround.count++;
+          }
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.water![0] && y > 260) {
+            approachWaterCount++;
           }
         },
         createLinearGradient: () => ({ addColorStop: noop }),
       } as unknown as CanvasRenderingContext2D;
 
       renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
-      expect(fullWidthApronAtStart.hit).toBe(true);
+      expect(fullWidthGround.count).toBeGreaterThan(4);
+      expect(approachWaterCount).toBe(0);
     });
 
     it('renders continuous urbano sidewalks and semiurbano kerbs into distant segments (w1 < 18)', () => {
@@ -2842,13 +2871,337 @@ describe('RoadRenderer — Rendering Environments', () => {
       } as unknown as CanvasRenderingContext2D;
 
       renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
-      // Coping rail is drawn on every visible bridge segment as perspective polygon (#9e95be), never staircased fillRect
-      expect(parapetPolygonCount).toBeGreaterThanOrEqual(20);
+      // Coping rail is drawn on visible bridge segments as perspective polygon (#9e95be), never staircased fillRect
+      expect(parapetPolygonCount).toBeGreaterThanOrEqual(15);
       // Abutment/pier seawall rects exist strictly below horizonY (under deck)
       expect(abutmentRects.length).toBeGreaterThan(0);
       for (const r of abutmentRects) {
         expect(r.h).toBeGreaterThan(0);
       }
+    });
+
+    it('never leaks ctx.globalAlpha < 1 across crestClipActive bridge crests onto closer road/parapets', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 60; i++) {
+        const p1 = createPoint(0, i * segLen);
+        const p2 = createPoint(0, (i + 1) * segLen);
+        const yOf = (idx: number) => (idx <= 5 ? Math.sin((idx / 5) * Math.PI * 0.5) * 1600 : 1600 - (idx - 5) * 280);
+        p1.worldY = yOf(i);
+        p2.worldY = yOf(i + 1);
+        segments.push({
+          index: i,
+          p1,
+          p2,
+          curve: 0,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites:
+            i === 12
+              ? [
+                  { kind: 'suspension-tower', offset: 0, variant: 0 },
+                  { kind: 'lamp', offset: -1.2, variant: 0 },
+                ]
+              : i === 25
+                ? [{ kind: 'lamp', offset: -1.2, variant: 0 }]
+                : [],
+          fog: 1,
+          env: 'bridge',
+          archetype: 'costiero',
+          shoreMode: 0,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      const alphaStack: number[] = [];
+      let currentAlpha = 1;
+      const roadAlphas: number[] = [];
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        get globalAlpha() {
+          return currentAlpha;
+        },
+        set globalAlpha(v: number) {
+          currentAlpha = v;
+        },
+        save: () => {
+          alphaStack.push(currentAlpha);
+        },
+        restore: () => {
+          if (alphaStack.length > 0) {
+            currentAlpha = alphaStack.pop()!;
+          }
+        },
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: () => {
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.road[0] || spyCtx.fillStyle === PALETTE_NIGHT_FUNK.road[1]) {
+            roadAlphas.push(currentAlpha);
+          }
+        },
+        stroke: noop,
+        fillRect: noop,
+        clip: noop,
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 45 }, PALETTE_NIGHT_FUNK);
+      expect(roadAlphas.length).toBeGreaterThan(0);
+      for (const a of roadAlphas) {
+        expect(a).toBe(1);
+      }
+      expect(spyCtx.globalAlpha).toBe(1);
+    });
+
+    it('keeps foreground below-viewport bridge parapets unclamped past y = height', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 40; i++) {
+        segments.push({
+          index: i,
+          p1: createPoint(0, i * segLen),
+          p2: createPoint(0, (i + 1) * segLen),
+          curve: 0,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: [],
+          fog: 1,
+          env: 'bridge',
+          archetype: 'costiero',
+          shoreMode: 0,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      let maxParapetVertexY = -Infinity;
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: (_x: number, y: number) => {
+          if (
+            (spyCtx.fillStyle === '#39334d' || spyCtx.fillStyle === '#484160' || spyCtx.fillStyle === '#9e95be') &&
+            y > maxParapetVertexY
+          ) {
+            maxParapetVertexY = y;
+          }
+        },
+        lineTo: (_x: number, y: number) => {
+          if (
+            (spyCtx.fillStyle === '#39334d' || spyCtx.fillStyle === '#484160' || spyCtx.fillStyle === '#9e95be') &&
+            y > maxParapetVertexY
+          ) {
+            maxParapetVertexY = y;
+          }
+        },
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: noop,
+        stroke: noop,
+        fillRect: noop,
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
+      // Foreground bridge parapets must project cleanly past y = 360 (never truncated to height = 360)
+      expect(maxParapetVertexY).toBeGreaterThan(defaultView.height + 5);
+    });
+
+    it('mounts bridge/viaduct streetlamps on top of guardrail coping rails instead of road level', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const makeLampTrack = (env: 'standard' | 'bridge'): Track => {
+        const segments: RoadSegment[] = [];
+        for (let i = 0; i < 40; i++) {
+          segments.push({
+            index: i,
+            p1: createPoint(0, i * segLen),
+            p2: createPoint(0, (i + 1) * segLen),
+            curve: 0,
+            stripe: i % 2 === 0 ? 0 : 1,
+            sprites: i === 10 ? [{ kind: 'lamp', offset: -1.2, variant: 0 }] : [],
+            fog: 1,
+            env,
+            archetype: 'urbano',
+            shoreMode: 0,
+          });
+        }
+        return { segments, segmentLength: segLen, length: segments.length * segLen };
+      };
+
+      const recordLampPoleBottomY = (track: Track): number => {
+        let poleBottomY = -1;
+        const noop = () => {};
+        const spyCtx = {
+          canvas: { width: 640, height: 360 },
+          fillStyle: '#000',
+          strokeStyle: '#000',
+          lineWidth: 1,
+          globalAlpha: 1,
+          save: noop,
+          restore: noop,
+          beginPath: noop,
+          closePath: noop,
+          moveTo: noop,
+          lineTo: noop,
+          quadraticCurveTo: noop,
+          arc: noop,
+          fill: noop,
+          stroke: noop,
+          fillRect: (_x: number, y: number, w: number, h: number) => {
+            // Filter strictly to the narrow vertical lamp pole (avoid under-deck bridge piers extending to y=360)
+            if (h > 40 && w <= 8 && y + h < 300) {
+              poleBottomY = Math.max(poleBottomY, y + h);
+            }
+          },
+          createLinearGradient: () => ({ addColorStop: noop }),
+        } as unknown as CanvasRenderingContext2D;
+        renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
+        return poleBottomY;
+      };
+
+      const standardY = recordLampPoleBottomY(makeLampTrack('standard'));
+      const bridgeY = recordLampPoleBottomY(makeLampTrack('bridge'));
+      expect(standardY).toBeGreaterThan(200);
+      expect(bridgeY).toBeGreaterThan(180);
+      // On bridge segments, the lamp base rises onto the guardrail coping rail (clearly higher up than road level)
+      expect(bridgeY).toBeLessThan(standardY - 3);
+    });
+
+    it('applies unified horizonMist fade to bay water near horizonY even on short bridges', () => {
+      tuning.roadFogStrength = 0.65;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 80; i++) {
+        segments.push({
+          index: i,
+          p1: createPoint(0, i * segLen),
+          p2: createPoint(0, (i + 1) * segLen),
+          curve: 0,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: [],
+          fog: 1,
+          env: i >= 18 && i < 45 ? 'bridge' : 'standard',
+          archetype: 'costiero',
+          shoreMode: 0,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      const waterNearHorizonColors = new Set<string>();
+      const horizonY = defaultView.height * 0.5;
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: noop,
+        stroke: noop,
+        fillRect: (x: number, y: number, w: number) => {
+          if (typeof spyCtx.fillStyle === 'string' && x <= 0 && w >= 640 && y >= horizonY && y <= horizonY + 24) {
+            waterNearHorizonColors.add(spyCtx.fillStyle);
+          }
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      // With drawDistance=240, bridge ends around n=45 (~18% of drawDistance), yet near horizonY it must still mist-blend!
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 240 }, PALETTE_OG_FUTURE_FUNK);
+      const mistColors = [...waterNearHorizonColors].filter(
+        (c) =>
+          c !== PALETTE_OG_FUTURE_FUNK.water![0] &&
+          c !== PALETTE_OG_FUTURE_FUNK.water![1] &&
+          c !== PALETTE_OG_FUTURE_FUNK.grass[0] &&
+          c !== PALETTE_OG_FUTURE_FUNK.grass[1],
+      );
+      expect(mistColors.length).toBeGreaterThan(0);
+    });
+
+    it('renders continuous polygon quads without a w1=64 step across semiurbano_industriale and urbano kerbs', () => {
+      tuning.roadFogStrength = 0;
+      const renderer = new RoadRenderer();
+      const segLen = 200;
+      const segments: RoadSegment[] = [];
+      for (let i = 0; i < 40; i++) {
+        segments.push({
+          index: i,
+          p1: createPoint(0, i * segLen),
+          p2: createPoint(0, (i + 1) * segLen),
+          curve: 0,
+          stripe: i % 2 === 0 ? 0 : 1,
+          sprites: [],
+          fog: 1,
+          env: 'standard',
+          archetype: 'semiurbano_industriale',
+          shoreMode: 0,
+        });
+      }
+      const track: Track = { segments, segmentLength: segLen, length: segments.length * segLen };
+      let kerbPolyFills = 0;
+      let narrowKerbRects = 0;
+      const noop = () => {};
+      const spyCtx = {
+        canvas: { width: 640, height: 360 },
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        globalAlpha: 1,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        quadraticCurveTo: noop,
+        arc: noop,
+        fill: () => {
+          if (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.seawall![0] || spyCtx.fillStyle === PALETTE_NIGHT_FUNK.seawall![1]) {
+            kerbPolyFills++;
+          }
+        },
+        stroke: noop,
+        fillRect: (_x: number, y: number, w: number) => {
+          if (
+            (spyCtx.fillStyle === PALETTE_NIGHT_FUNK.seawall![0] || spyCtx.fillStyle === PALETTE_NIGHT_FUNK.seawall![1]) &&
+            w < 640 &&
+            y > 215
+          ) {
+            narrowKerbRects++;
+          }
+        },
+        createLinearGradient: () => ({ addColorStop: noop }),
+      } as unknown as CanvasRenderingContext2D;
+
+      renderer.render(spyCtx, track, { ...defaultView, position: 0, drawDistance: 35 }, PALETTE_NIGHT_FUNK);
+      // Mid/near kerbs use perspective polygon quads even below w1=64 (zero w1=64 step jump)
+      expect(kerbPolyFills).toBeGreaterThanOrEqual(15);
+      expect(narrowKerbRects).toBe(0);
     });
   });
 });

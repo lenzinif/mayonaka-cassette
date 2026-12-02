@@ -104,4 +104,23 @@ Addressed manual review regressions across terrain horizon sealing, bridge/viadu
 | `city_night` (`MAYONAKA BAY`) | `3684` / `61.4 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `2.08 / 2.19 / 4.50 ms` |
 | `barbarian` (`MAYONAKA BAY`) | `3717` / `61.9 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `1.68 / 2.17 / 3.97 ms` |
 | `stellae` (Tunnels + Open) | `3717` / `61.9 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `2.02 / 3.44 / 5.59 ms` |
-| `city_night&stage=sunset` | `3717` / `61.9 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `1.68 / 2.58 / 4.45 ms` |
+| `sunset` (`61.9 s` full) | `3717` / `61.9 s` | **`60` / `60` / `100%`** | `16.8 / 17.0 ms` | `1.68 / 2.58 / 4.45 ms` |
+
+---
+
+## 7. Second-Pass Visual & Bridge FPS Fixes (`2026-12-02`)
+
+Fixed all 6 remaining user-reported issues in [RoadRenderer.ts](file:///c:/Users/USER/Documents/Codice/Game%20Dev/mayonaka-cassette/src/road/RoadRenderer.ts) + [RoadRenderer.test.ts](file:///c:/Users/USER/Documents/Codice/Game%20Dev/mayonaka-cassette/src/road/RoadRenderer.test.ts) (`RoadsideProps.ts`, `PropRegistry.ts`, `PlayerCar.ts`, `TrafficAndProps.ts` remain untouched):
+
+1. **Bridge transparency & FPS (`globalAlpha` leak + parapet batching):** Fixed `crestClipActive` `ctx.save()` / `ctx.restore()` saving `activeAlpha < 1` and leaking sub-1 opacity onto closer bridge segments/parapets/car; skipped redundant `stripe === 1` & far-LOD inner-wall parapet fills.
+2. **Eliminated `w1 = 64` step discontinuity:** Removed `w1 < 64` rect/polygon split on `urbano` and `semiurbano_industriale` kerbs.
+3. **Coherent horizon mist:** Unified `tMistTerrain` (`<= 0.68`) + near-horizon proximity (`[horizonY, horizonY + 30)`) across both Pass 2A bay water and Pass 2B ground terrain.
+4. **Viewport-edge parapet & kerb integrity:** Passed unclamped `(parX1, parY1, parW1, parR1)` when `segClipY >= height` so foreground guardrails exit cleanly past viewport edges.
+5. **Bridge/viaduct lamp mounting:** Anchored lamps directly onto the parapet coping rail top (`effP1.screenY - parHeight`).
+6. **Realistic straight canal waterfront:** Replaced curved `shoreMode === 3` aprons with full-width archetype terrain up to straight horizontal `fogSeawall1`/`fogSeawall0` canal banks (`nextEnv === 'bridge'` / `prevEnv === 'bridge'`).
+
+### Final Gate (`1280×720`, Full HUD + CRT, Console Closed)
+
+- Static: `tsc --noEmit`, `eslint .`, `46/46` Vitest files (`417/417` tests), `vite build` — all exit `0`.
+- Dedicated bridges: `city_night bar 9` (`60 / 60 FPS`, `100%`, `syncGpuAvg`: `2.06 / 5.16 / 7.41 ms`), `barbarian bar 56` (`60 / 60 FPS`, `99.7%`, `1.80 / 3.71 / 5.59 ms`), `sunset bar 65` (`60 / 60 FPS`, `100%`, `1.63 / 2.88 / 4.72 ms`).
+- Uninterrupted `61.9 s` sessions: `city_night` (`3717/3717` @ 60 FPS, `0` dropped), `barbarian` (`3717/3717` @ 60 FPS, `0` dropped), `sunset` (`3717/3717` @ 60 FPS, `0` dropped).
